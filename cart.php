@@ -1,0 +1,160 @@
+<?php
+require_once 'includes/app.php';
+
+if (!isset($_SESSION['cart'])) {
+    $_SESSION['cart'] = [];
+}
+
+if (isset($_GET['action']) && $_GET['action'] === 'remove') {
+    $productId = (int) ($_GET['id'] ?? 0);
+    updateCartItem($productId, 0);
+    setFlashMessage('success', 'Product removed from cart.');
+    redirect('cart.php');
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+    $productId = (int) ($_POST['product_id'] ?? 0);
+    $quantity = (int) ($_POST['quantity'] ?? 1);
+
+    if ($action === 'add') {
+        $product = findCatalogProductById($pdo, $productId);
+
+        if (!$product) {
+            setFlashMessage('error', 'Product not found.');
+            redirect('cart.php');
+        }
+
+        $currentQty = $_SESSION['cart'][$productId] ?? 0;
+        $available = max(0, (int) $product['stock'] - $currentQty);
+
+        if ($available <= 0) {
+            setFlashMessage('error', 'Product is out of stock.');
+            redirect('cart.php');
+        }
+
+        if ($quantity > $available) {
+            $quantity = $available;
+            setFlashMessage('warning', 'Quantity reduced to available stock.');
+        } else {
+            setFlashMessage('success', 'Product added to cart.');
+        }
+
+        addToCart($productId, $quantity);
+        redirect('cart.php');
+    }
+
+    if ($action === 'update' && isset($_POST['quantities']) && is_array($_POST['quantities'])) {
+        $adjusted = false;
+
+        foreach ($_POST['quantities'] as $id => $qty) {
+            $id = (int) $id;
+            $qty = (int) $qty;
+
+            if ($qty < 1) {
+                $qty = 1;
+            }
+
+            $product = findCatalogProductById($pdo, $id);
+            if (!$product) {
+                continue;
+            }
+
+            $stock = (int) $product['stock'];
+            if ($qty > $stock) {
+                $qty = $stock;
+                $adjusted = true;
+            }
+
+            updateCartItem($id, $qty);
+        }
+
+        if ($adjusted) {
+            setFlashMessage('warning', 'Some quantities were reduced to available stock.');
+        } else {
+            setFlashMessage('success', 'Cart updated successfully.');
+        }
+
+        redirect('cart.php');
+    }
+}
+
+$cartData = getCartItems($pdo);
+$flashMessage = getFlashMessage();
+$pageTitle = 'Cart | URPhone';
+$bodyClass = 'catalog-body';
+$basePath = '';
+$navLinks = [
+    ['href' => 'index.php', 'label' => 'Home'],
+    ['href' => 'index.php#catalog', 'label' => 'Products'],
+];
+
+include 'includes/header.php';
+?>
+
+<main class="page-shell container">
+    <section class="panel-card">
+        <div class="section-header between">
+            <div>
+                <p class="eyebrow">Shopping cart</p>
+                <h1 class="page-title">Your cart</h1>
+            </div>
+            <a href="index.php#catalog" class="card-link inline-link">Continue shopping</a>
+        </div>
+
+        <?php if ($flashMessage): ?>
+            <div class="auth-feedback <?php echo e($flashMessage['type']); ?>"><?php echo e($flashMessage['message']); ?></div>
+        <?php endif; ?>
+
+        <?php if (!$cartData['items']): ?>
+            <div class="empty-card">
+                <h2>Your cart is empty</h2>
+                <p>Add a phone from the homepage first.</p>
+            </div>
+        <?php else: ?>
+            <form method="post" id="cart-form">
+                <input type="hidden" name="action" value="update">
+
+                <div class="cart-list">
+                    <?php foreach ($cartData['items'] as $item): ?>
+                        <div class="cart-item">
+                            <img src="<?php echo e($item['product']['url']); ?>" alt="<?php echo e($item['product']['title']); ?>">
+
+                            <div class="cart-item-copy">
+                                <p class="series-label"><?php echo e($item['product']['brand']); ?></p>
+                                <h3><?php echo e($item['product']['title']); ?></h3>
+                                <p><?php echo formatPrice(getNowPrice($item['product'])); ?></p>
+                            </div>
+
+                            <div class="cart-item-controls">
+                                <label>Qty</label>
+                                <input
+                                    type="number"
+                                    class="cart-qty-input"
+                                    name="quantities[<?php echo (int) $item['product']['id']; ?>]"
+                                    value="<?php echo (int) $item['quantity']; ?>"
+                                    min="1"
+                                    max="<?php echo (int) $item['product']['stock']; ?>"
+                                >
+                            </div>
+
+                            <div class="cart-item-price">
+                                <strong><?php echo formatPrice($item['subtotal']); ?></strong>
+                                <a href="cart.php?action=remove&id=<?php echo (int) $item['product']['id']; ?>" class="text-btn">Remove</a>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="summary-box">
+                    <p><span>Grand total</span> <strong><?php echo formatPrice($cartData['grand_total']); ?></strong></p>
+                    <div class="checkout">
+                        <a href="checkout.php" class="primary-btn inline-btn action-button">Go to checkout</a>
+                    </div>
+                </div>
+            </form>
+        <?php endif; ?>
+    </section>
+</main>
+
+<?php include 'includes/footer.php'; ?>
