@@ -16,8 +16,8 @@ $orderStmt = $pdo->prepare('SELECT * FROM orders WHERE id = ? AND user_id = ? LI
 $orderStmt->execute([$orderId, $_SESSION['user_id']]);
 $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
 
-if (!$order) {
-    setFlashMessage('error', 'Order not found.');
+if (!$order || !isPaid($order)) {
+    setFlashMessage('error', 'Reviews are available only for your paid orders.');
     redirect('order_history.php');
 }
 
@@ -27,7 +27,7 @@ $orderItems = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'add_review') {
     $productId = (int) ($_POST['product_id'] ?? 0);
-    $rating = (int) ($_POST['rating'] ?? 0);
+    $rating = filter_var($_POST['rating'] ?? 0, FILTER_VALIDATE_INT);
     $title = trim($_POST['title'] ?? '');
     $reviewText = trim($_POST['review_text'] ?? '');
 
@@ -49,14 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         redirect('review.php?order_id=' . $orderId);
     }
 
-    if (empty($reviewText)) {
-        setFlashMessage('error', 'Please write a review.');
-        redirect('review.php?order_id=' . $orderId);
-    }
-
     if (addProductReview($pdo, $productId, $_SESSION['user_id'], $rating, $title ?: null, $reviewText, $orderId)) {
         setFlashMessage('success', 'Thank you! Your review has been submitted.');
-        redirect('invoice.php?id=' . $orderId);
+        redirect('review.php?order_id=' . $orderId);
     }
 
     setFlashMessage('error', 'Failed to submit review. Please try again.');
@@ -71,10 +66,6 @@ foreach ($orderItems as $item) {
 $pageTitle = 'Review your purchase | URPhone';
 $bodyClass = 'catalog-body';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'order_history.php', 'label' => 'My Orders'],
-];
 
 include 'includes/header.php';
 ?>
@@ -83,7 +74,7 @@ include 'includes/header.php';
     <section class="panel-card">
         <p class="eyebrow">Post-purchase review</p>
         <h1 class="page-title">Tell us about your purchase</h1>
-        <p class="hero-copy">Thank you for your order. Please share your experience for the products you bought.</p>
+        <p class="hero-copy"><a href="order_history.php">Back to my orders</a></p>
 
         <div class="review-order-summary">
             <p><strong>Order #<?php echo e($order['id']); ?></strong></p>
@@ -105,21 +96,8 @@ include 'includes/header.php';
                         </div>
                     </div>
 
-                    <?php if (!empty($submittedReviews[$productId])): ?>
-                        <div class="review-submitted">
-                            <p class="small-text">You already reviewed this product.</p>
-                            <div class="review-rating">
-                                <?php for ($i = 1; $i <= 5; $i++): ?>
-                                    <i class="fa<?php echo $i <= $submittedReviews[$productId]['rating'] ? 's' : 'r'; ?> fa-star"></i>
-                                <?php endfor; ?>
-                            </div>
-                            <?php if (!empty($submittedReviews[$productId]['title'])): ?>
-                                <h4 class="review-title"><?php echo e($submittedReviews[$productId]['title']); ?></h4>
-                            <?php endif; ?>
-                            <p class="review-text"><?php echo nl2br(e($submittedReviews[$productId]['content'])); ?></p>
-                        </div>
-                    <?php else: ?>
                         <form action="review.php?order_id=<?php echo $orderId; ?>" method="post" class="form-stack">
+                            <?= csrfField() ?>
                             <input type="hidden" name="action" value="add_review">
                             <input type="hidden" name="order_id" value="<?php echo $orderId; ?>">
                             <input type="hidden" name="product_id" value="<?php echo $productId; ?>">
@@ -128,7 +106,7 @@ include 'includes/header.php';
                                 <label>Rating</label>
                                 <div class="rating-input">
                                     <?php for ($i = 5; $i >= 1; $i--): ?>
-                                        <input type="radio" id="review-star-<?php echo $productId; ?>-<?php echo $i; ?>" name="rating" value="<?php echo $i; ?>" required>
+                                        <input type="radio" id="review-star-<?php echo $productId; ?>-<?php echo $i; ?>" name="rating" value="<?= $i ?>" aria-label="<?= $i ?> stars" <?= ($submittedReviews[$productId]['rating'] ?? 0) == $i ? 'checked' : '' ?> required>
                                         <label for="review-star-<?php echo $productId; ?>-<?php echo $i; ?>"></label>
                                     <?php endfor; ?>
                                 </div>
@@ -136,17 +114,16 @@ include 'includes/header.php';
 
                             <div class="form-field">
                                 <label for="review_title_<?php echo $productId; ?>">Review Title (Optional)</label>
-                                <input type="text" id="review_title_<?php echo $productId; ?>" name="title" maxlength="100" placeholder="Summarize your experience">
+                                <input type="text" id="review_title_<?php echo $productId; ?>" name="title" value="<?= e($submittedReviews[$productId]['title'] ?? '') ?>" maxlength="100" placeholder="Summarize your experience">
                             </div>
 
                             <div class="form-field">
-                                <label for="review_text_<?php echo $productId; ?>">Your Review</label>
-                                <textarea id="review_text_<?php echo $productId; ?>" name="review_text" rows="4" placeholder="Share your thoughts about this product..." required></textarea>
+                                <label for="review_text_<?php echo $productId; ?>">Your review (optional)</label>
+                                <textarea id="review_text_<?php echo $productId; ?>" name="review_text" rows="4" placeholder="Share your thoughts about this product..." maxlength="5000"><?= e($submittedReviews[$productId]['content'] ?? '') ?></textarea>
                             </div>
 
-                            <button type="submit" class="primary-btn">Submit review</button>
+                            <button type="submit" class="primary-btn"><?= $submittedReviews[$productId] ? 'Update review' : 'Submit review' ?></button>
                         </form>
-                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
         </div>

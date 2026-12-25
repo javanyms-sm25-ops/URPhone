@@ -95,6 +95,12 @@ function getFlashMessage()
     return $message;
 }
 
+function csrfField(): string
+{
+    $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+    return '<input type="hidden" name="csrf" value="' . $_SESSION['csrf'] . '">';
+}
+
 function generateRememberMeToken()
 {
     return bin2hex(random_bytes(32));
@@ -105,7 +111,7 @@ function setRememberMeCookie($token)
     setcookie('remember_me', $token, [
         'expires' => time() + 60 * 60 * 24 * 30,
         'path' => '/',
-        'httponly' => true,
+        'secure' => !empty($_SERVER['HTTPS']), 'httponly' => true,
         'samesite' => 'Lax',
     ]);
 }
@@ -116,7 +122,7 @@ function deleteRememberMeCookie()
         setcookie('remember_me', '', [
             'expires' => time() - 3600,
             'path' => '/',
-            'httponly' => true,
+            'secure' => !empty($_SERVER['HTTPS']), 'httponly' => true,
             'samesite' => 'Lax',
         ]);
         unset($_COOKIE['remember_me']);
@@ -132,7 +138,7 @@ function setRememberMeToken($pdo, $userId)
     $token = generateRememberMeToken();
     $hashedToken = hash('sha256', $token);
 
-    $statement = $pdo->prepare('UPDATE users SET remember_token = ? WHERE id = ?');
+    $statement = $pdo->prepare('UPDATE users SET remember_token = ?, remember_until = DATE_ADD(NOW(), INTERVAL 30 DAY) WHERE id = ?');
     $statement->execute([$hashedToken, $userId]);
 
     setRememberMeCookie($token);
@@ -146,11 +152,11 @@ function clearRememberMeToken($pdo, $userId = null)
     }
 
     if ($userId !== null) {
-        $statement = $pdo->prepare('UPDATE users SET remember_token = NULL WHERE id = ?');
+        $statement = $pdo->prepare('UPDATE users SET remember_token = NULL, remember_until = NULL WHERE id = ?');
         $statement->execute([$userId]);
     } elseif (!empty($_COOKIE['remember_me'])) {
         $hashedToken = hash('sha256', $_COOKIE['remember_me']);
-        $statement = $pdo->prepare('UPDATE users SET remember_token = NULL WHERE remember_token = ?');
+        $statement = $pdo->prepare('UPDATE users SET remember_token = NULL, remember_until = NULL WHERE remember_token = ?');
         $statement->execute([$hashedToken]);
     }
 
@@ -163,7 +169,7 @@ function getUserByRememberToken($pdo, $token)
         return null;
     }
 
-    $statement = $pdo->prepare('SELECT * FROM users WHERE remember_token = ? LIMIT 1');
+    $statement = $pdo->prepare('SELECT * FROM users WHERE remember_token = ? AND remember_until > NOW() LIMIT 1');
     $statement->execute([hash('sha256', $token)]);
 
     return $statement->fetch();
@@ -175,11 +181,14 @@ function loginUserById($pdo, $userId)
         return null;
     }
 
-    $statement = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
+    $statement = $pdo->prepare('SELECT * FROM users WHERE id = ? AND is_active = 1 AND archived_at IS NULL LIMIT 1');
     $statement->execute([$userId]);
     $user = $statement->fetch();
 
     if ($user) {
+        session_regenerate_id(true);
+        unset($_SESSION['csrf'], $_SESSION['checkout']);
+        $_SESSION['version'] = $user['session_version'];
         $_SESSION['user_id'] = $user['id'];
         $_SESSION['user_name'] = $user['full_name'];
         $_SESSION['role'] = $user['role'];
@@ -200,7 +209,9 @@ function loadRememberedUser($pdo)
 
     $user = getUserByRememberToken($pdo, $_COOKIE['remember_me']);
     if ($user && (int) $user['is_active'] === 1) {
-        loginUserById($pdo, $user['id']);
+        if (loginUserById($pdo, $user['id'])) {
+            setRememberMeToken($pdo, $user['id']);
+        }
     } else {
         deleteRememberMeCookie();
     }
@@ -208,16 +219,18 @@ function loadRememberedUser($pdo)
 
 function isValidPassword($password)
 {
-    // Check length (8-16 characters)
-    $length = strlen($password);
+    if (!is_string($password) || str_contains($password, "\0")) {
+        return false;
+    }
+    $length = mb_strlen($password);
     if ($length < 8 || $length > 16) {
         return false;
     }
 
     // Check character types using Regular Expressions
-    $hasLetter = preg_match('/[a-zA-Z]/', $password);
+    $hasLetter = preg_match('/\p{L}/u', $password);
     $hasDigit  = preg_match('/\d/', $password);
-    $hasSymbol = preg_match('/[^a-zA-Z\d]/', $password); // Matches anything not a letter or digit
+    $hasSymbol = preg_match('/[^\p{L}\d\s]/u', $password);
 
     // Calculate how many different types are used
     $typesCount = $hasLetter + $hasDigit + $hasSymbol;
@@ -258,34 +271,21 @@ function cartItemCount()
 
 function getCartItems($pdo)
 {
-    $products = getCatalogProducts($pdo);
-    $cart = $_SESSION['cart'] ?? [];
-
     $items = [];
-    $grandTotal = 0;
-
-    foreach ($cart as $productId => $quantity) {
-        foreach ($products as $product) {
-            if ((int) $product['id'] === (int) $productId) {
-                $price = getNowPrice($product);
-                $subtotal = $price * (int) $quantity;
-
-                $items[] = [
-                    'product' => $product,
-                    'quantity' => (int) $quantity,
-                    'subtotal' => $subtotal
-                ];
-
-                $grandTotal += $subtotal;
-                break;
-            }
+    $total = 0;
+    $products = empty($_SESSION['cart']) ? [] : array_column(getCatalogProducts($pdo), null, 'id');
+    foreach ($_SESSION['cart'] ?? [] as $id => $quantity) {
+        if (!isset($products[$id])) {
+            unset($_SESSION['cart'][$id]);
+            setFlashMessage('warning', 'An unavailable product was removed from your cart.');
+            continue;
         }
+        $product = $products[$id];
+        $amount = (int) round(getNowPrice($product) * 100) * $quantity;
+        $items[] = ['product' => $product, 'quantity' => $quantity, 'subtotal' => $amount / 100];
+        $total += $amount;
     }
-
-    return [
-        'items' => $items,
-        'grand_total' => $grandTotal
-    ];
+    return ['items' => $items, 'grand_total' => $total / 100];
 }
 
 function addToCart($productId, $quantity)
@@ -337,52 +337,26 @@ function uploadImage($fileInputName, $folderPath, $prefix)
     }
 
     $file = $_FILES[$fileInputName];
-    $allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-
-    if (!in_array($file['type'], $allowedTypes)) {
-        return '';
-    }
-
-    if (!is_dir($folderPath)) {
-        mkdir($folderPath, 0777, true);
-    }
-
-    $extension = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $fileName = $prefix . '_' . time() . '_' . rand(1000, 9999) . '.' . strtolower($extension);
-    $targetPath = rtrim($folderPath, '/\\') . DIRECTORY_SEPARATOR . $fileName;
-
-    if (move_uploaded_file($file['tmp_name'], $targetPath)) {
-        return $fileName;
-    }
-
-    return '';
+    return uploadImageFromFile($file['tmp_name'], $file['name'], $folderPath, $prefix);
 }
 
 function uploadImageFromFile($tmpName, $originalName, $folderPath, $prefix)
 {
-    $allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    $fileType = mime_content_type($tmpName);
-
-    if (!in_array($fileType, $allowedTypes)) {
+    if (!is_uploaded_file($tmpName) || filesize($tmpName) > 5 * 1024 * 1024) {
         return '';
     }
-
-    if (!is_dir($folderPath)) {
-        mkdir($folderPath, 0777, true);
+    $info = @getimagesize($tmpName);
+    $types = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmpName);
+    if (!isset($types[$mime]) || ($info['mime'] ?? '') !== $mime) {
+        return '';
     }
-
-    $extension = pathinfo($originalName, PATHINFO_EXTENSION);
-    $fileName = $prefix . '_' . time() . '_' . rand(1000, 9999) . '.' . strtolower($extension);
-    $targetPath = rtrim($folderPath, '/\\') . DIRECTORY_SEPARATOR . $fileName;
-
-    if (move_uploaded_file($tmpName, $targetPath)) {
-        return $fileName;
+    if (!is_dir($folderPath) && !mkdir($folderPath, 0755, true)) {
+        return '';
     }
-
-    return '';
+    $name = $prefix . '_' . bin2hex(random_bytes(16)) . '.' . $types[$mime];
+    return move_uploaded_file($tmpName, $folderPath . '/' . $name) ? $name : '';
 }
-
-
 
 function formatDateTimeValue($value)
 {
@@ -433,15 +407,6 @@ function getStoreProfile()
         'phone' => '+603-56211355',
         'website' => 'www.urphone.com',
     ];
-}
-
-function getOrderStatusForPayment($paymentMethod)
-{
-    if ($paymentMethod === 'Cash on Delivery') {
-        return 'Pending';
-    }
-
-    return 'Paid';
 }
 
 function generateInvoiceNumber($orderId, $createdAt = '')

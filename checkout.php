@@ -2,123 +2,69 @@
 require_once 'includes/app.php';
 
 if (!isLoggedIn()) {
+    $_SESSION['next'] = 'checkout.php';
     setFlashMessage('error', 'Please sign in before checkout.');
     redirect('login.php');
 }
 
 $error = '';
+$key = $_POST['checkout_key'] ?? '';
+if ($key !== '') {
+    $prior = $pdo->prepare('SELECT id FROM orders WHERE checkout_key = ? AND user_id = ?');
+    $prior->execute([$key, $_SESSION['user_id']]);
+    if ($previous = $prior->fetchColumn()) {
+        redirect('invoice.php?id=' . $previous);
+    }
+}
 $cartData = getCartItems($pdo);
+if (!$cartData['items']) {
+    redirect('cart.php');
+}
+$lookup = $pdo->prepare('SELECT email FROM users WHERE id = ?');
+$lookup->execute([$_SESSION['user_id']]);
 $fullName = trim($_POST['full_name'] ?? ($_SESSION['user_name'] ?? ''));
-$email = trim($_POST['email'] ?? '');
+$accountEmail = $lookup->fetchColumn();
+$email = trim($_POST['email'] ?? $accountEmail);
 $phone = trim($_POST['phone'] ?? '');
 $address = trim($_POST['address'] ?? '');
 $paymentMethod = trim($_POST['payment_method'] ?? 'Cash on Delivery');
 $subtotal = $cartData['grand_total'];
-$shippingFee = 15.00; // fixed shipping fee
+$shippingFee = SHIPPING_FEE_CENTS / 100;
 $grandTotal = $subtotal + $shippingFee;
 
-if (!$pdo) {
-    $error = 'Database is not connected. Import sql/database.sql first.';
-}
-
-// Insert a new order record after checkout is confirmed. Validate input and check stock before processing the order.
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error === '') {
-    if (!$cartData['items']) {
-        $error = 'Your cart is empty.';
-    } elseif ($fullName === '' || $email === '' || $phone === '' || $address === '') {
-        $error = 'Please fill in all checkout fields.';
-    } elseif (!preg_match('/^[0-9]+$/', $phone)) {
-        $error = 'Please enter a phone number using digits only.';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$key || $key !== ($_SESSION['checkout']['key'] ?? null)) {
+        $error = 'Checkout has changed. Review your order before submitting again.';
+    } elseif (!$fullName || mb_strlen($fullName) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100
+        || !preg_match('/^[0-9]{8,15}$/D', $phone) || !$address || mb_strlen($address) > 1000
+        || !in_array($paymentMethod, PAYMENT_METHODS, true)) {
+        $error = 'Check your delivery details, phone (8-15 digits) and payment method.';
     } else {
-        foreach ($cartData['items'] as $item) {
-            $productId = (int) $item['product']['id'];
-            $quantity = (int) $item['quantity'];
-            $checkStatement = $pdo->prepare('SELECT stock FROM products WHERE id = ? LIMIT 1');
-            $checkStatement->execute([$productId]);
-            $stockRow = $checkStatement->fetch();
-
-            if (!$stockRow || (int) $stockRow['stock'] < $quantity) {
-                $error = 'Some items do not have enough stock. Please update your cart.';
-                break;
-            }
-        }
-    }
-
-    if ($error === '') {
         try {
-            $pdo->beginTransaction();
-
-            $userId = (int) $_SESSION['user_id'];
-            $customerName = $fullName;
-            $customerEmail = $email;
-            $orderStatus = getOrderStatusForPayment($paymentMethod);
-
-            $orderStatement = $pdo->prepare(
-                'INSERT INTO orders (user_id, customer_name, customer_email, phone, address, payment_method, status, shipping_fee, total_amount)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            );
-
-            $orderStatement->execute([
-                $userId,
-                $customerName,
-                $customerEmail,
-                $phone,
-                $address,
-                $paymentMethod,
-                $orderStatus,
-                $shippingFee,
-                $grandTotal
-            ]);
-
-            $orderId = $pdo->lastInsertId();
-
-            $itemStatement = $pdo->prepare(
-                'INSERT INTO order_items (order_id, product_id, item_name, unit_price, quantity, line_total)
-                 VALUES (?, ?, ?, ?, ?, ?)'
-            );
-
-            $stockStatement = $pdo->prepare(
-                'UPDATE products SET stock = stock - ? WHERE id = ?'
-            );
-            
-            foreach ($cartData['items'] as $item) {
-                $itemStatement->execute([
-                    $orderId,
-                    $item['product']['id'],
-                    $item['product']['title'],
-                    getNowPrice($item['product']),
-                    $item['quantity'],
-                    $item['subtotal'],
-                ]);
-
-                $stockStatement->execute([
-                    $item['quantity'],
-                    $item['product']['id'],
-                ]);
-            }
-
-            $pdo->commit();
+            $orderId = placeOrder($pdo, [$fullName, $email, $phone, $address, $paymentMethod], $_SESSION['checkout']['quote'], $key);
             clearCart();
-            setFlashMessage('success', 'Payment successful. Please leave a review for your purchase.');
-            redirect('review.php?order_id=' . $orderId);
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-
-            $error = 'Checkout failed. Please try again.';
+            unset($_SESSION['checkout']);
+            setFlashMessage('success', 'Order placed. Payment has not yet been collected.');
+            redirect('invoice.php?id=' . $orderId);
+        } catch (DomainException $e) {
+            $error = $e->getMessage();
+        } catch (Throwable $e) {
+            error_log($e->getMessage());
+            $error = 'Could not place order. Please check your orders before retrying.';
         }
     }
 }
-
+$quote = [];
+foreach ($cartData['items'] as $line) {
+    $p = $line['product'];
+    $quote[$p['id']] = [$line['quantity'], (int) round(getNowPrice($p) * 100), $p['title']];
+}
+if (($_SESSION['checkout']['quote'] ?? null) !== $quote) {
+    $_SESSION['checkout'] = ['key' => bin2hex(random_bytes(32)), 'quote' => $quote];
+}
 $pageTitle = 'Checkout | URPhone';
 $bodyClass = 'catalog-body';
-$basePath = '../';
-$navLinks = [
-    ['href' => '../index.php', 'label' => 'Home'],
-    ['href' => '../cart.php', 'label' => 'Cart'],
-    ['href' => 'order_history.php', 'label' => 'My Orders'],
-];
+$basePath = '';
 
 include 'includes/header.php';
 ?>
@@ -133,24 +79,26 @@ include 'includes/header.php';
         <?php endif; ?>
 
         <form method="post" class="form-stack">
+            <?= csrfField() ?>
+            <input type="hidden" name="checkout_key" value="<?= e($_SESSION['checkout']['key']) ?>">
             <div class="form-field">
                 <label for="full_name">Full name</label>
-                <input type="text" id="full_name" name="full_name" value="<?php echo e($fullName); ?>">
+                <input type="text" id="full_name" name="full_name" required maxlength="100" value="<?php echo e($fullName); ?>">
             </div>
 
             <div class="form-field">
                 <label for="email">Email</label>
-                <input type="email" id="email" name="email" value="<?php echo e($email); ?>">
+                <input type="email" id="email" name="email" required maxlength="100" value="<?php echo e($email); ?>">
             </div>
 
             <div class="form-field">
                 <label for="phone">Phone number</label>
-                <input type="tel" id="phone" name="phone" value="<?php echo e($phone); ?>" inputmode="numeric" pattern="\d*" maxlength="15" autocomplete="tel" placeholder="Digits only">
+                <input type="tel" id="phone" name="phone" value="<?php echo e($phone); ?>" inputmode="numeric" pattern="\d*" minlength="8" maxlength="15" required autocomplete="tel" placeholder="Digits only">
             </div>
 
             <div class="form-field">
                 <label for="address">Delivery address</label>
-                <textarea id="address" name="address" rows="4"><?php echo e($address); ?></textarea>
+                <textarea id="address" name="address" required maxlength="1000" rows="4"><?php echo e($address); ?></textarea>
             </div>
 
             <div class="form-field">
@@ -160,17 +108,12 @@ include 'includes/header.php';
                     <option value="Card Payment" <?php echo $paymentMethod === 'Card Payment' ? 'selected' : ''; ?>>Card Payment</option>
                     <option value="Online Banking" <?php echo $paymentMethod === 'Online Banking' ? 'selected' : ''; ?>>Online Banking</option>
                 </select>
+                <small>Payment is arranged separately. No money will be taken on this page.</small>
             </div>
 
             <button type="submit" class="primary-btn action-button">Place order</button>
         </form>
-        <script>
-            $(document).ready(function() {
-                $('#phone').on('input', function() {
-                    $(this).val($(this).val().replace(/\D/g, ''));
-                });
-            });
-        </script>
+
     </section>
 
     <section class="panel-card">
@@ -185,9 +128,11 @@ include 'includes/header.php';
         <?php endforeach; ?>
 
         <hr class="soft-line">
+        <div class="mini-row"><span>Subtotal</span><strong><?= formatPrice($subtotal) ?></strong></div>
+        <div class="mini-row"><span>Shipping</span><strong><?= formatPrice($shippingFee) ?></strong></div>
         <div class="mini-row total-row">
             <span>Total</span>
-            <strong><?php echo formatPrice($cartData['grand_total']); ?></strong>
+            <strong><?php echo formatPrice($grandTotal); ?></strong>
         </div>
     </section>
 </main>

@@ -28,8 +28,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo && $user) {
         $email = trim($_POST['email'] ?? '');
         $profilePhoto = $user['profile_photo'];
 
-        if ($fullName === '' || $email === '') {
-            $error = 'Name and email are required.';
+        if ($fullName === '' || mb_strlen($fullName) > 100 || strlen($email) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $error = 'Enter a name and valid email, up to 100 characters each.';
+        } elseif ($email !== $user['email'] && !password_verify($_POST['email_password'] ?? '', $user['password_hash'])) {
+            $error = 'Enter your current password to change your email.';
         } else {
             $uploadedFile = uploadImage('profile_photo', __DIR__ . '/assets/uploads/profiles', 'profile');
 
@@ -37,16 +39,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo && $user) {
                 $profilePhoto = 'assets/uploads/profiles/' . $uploadedFile;
             }
 
-            try {
-                $updateStatement = $pdo->prepare('UPDATE users SET full_name = ?, email = ?, profile_photo = ? WHERE id = ?');
-                $updateStatement->execute([$fullName, $email, $profilePhoto, $_SESSION['user_id']]);
-                $_SESSION['user_name'] = $fullName;
-                $success = 'Profile updated successfully.';
-            } catch (PDOException $e) {
-                if ($e->getCode() == 23000) {
-                    $error = 'That email is already used by another account.';
-                } else {
-                    $error = 'Profile update failed. Please try again.';
+            if (($_FILES['profile_photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE && !$uploadedFile) {
+                $error = 'Choose a JPEG, PNG or WebP file up to 5 MB.';
+            } else {
+                try {
+                    $emailChanged = $email !== $user['email'];
+                    $revoke = $emailChanged ? 'session_version = session_version + 1, remember_token = NULL, reset_hash = NULL,' : '';
+                    $updateStatement = $pdo->prepare("UPDATE users SET $revoke full_name = ?, email = ?, profile_photo = ?
+                        WHERE id = ? AND session_version = ?");
+                    $updateStatement->execute([$fullName, $email, $profilePhoto, $_SESSION['user_id'], $_SESSION['version']]);
+                    if ($emailChanged && $updateStatement->rowCount()) {
+                        deleteRememberMeCookie();
+                        loginUserById($pdo, $_SESSION['user_id']);
+                    }
+                    $_SESSION['user_name'] = $fullName;
+                    $success = 'Profile updated successfully.';
+                } catch (PDOException $e) {
+                    $error = $e->getCode() == 23000 ? 'That email is already used by another account.' : 'Profile update failed. Please try again.';
                 }
             }
         }
@@ -56,7 +65,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo && $user) {
         $newPassword = $_POST['new_password'] ?? '';
         $confirmPassword = $_POST['confirm_password'] ?? '';
 
-        if ($newPassword === '' || $confirmPassword === '') {
+        if (!password_verify($_POST['current_password'] ?? '', $user['password_hash'])) {
+            $error = 'Your current password is incorrect.';
+        } elseif ($newPassword === '' || $confirmPassword === '') {
             $error = 'Please fill in both password fields.';
         } elseif ($newPassword !== $confirmPassword) {
             $error = 'Passwords do not match.';
@@ -64,9 +75,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo && $user) {
             $error = 'Password must be 8-16 characters, combining at least 2 of: digits, letters, special symbols.';
         } else {
             $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-            $passwordStatement = $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-            $passwordStatement->execute([$hash, $_SESSION['user_id']]);
-            $success = 'Password updated successfully.';
+            $passwordStatement = $pdo->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1, remember_token = NULL, reset_hash = NULL WHERE id = ? AND session_version = ?');
+            $passwordStatement->execute([$hash, $_SESSION['user_id'], $_SESSION['version']]);
+            if ($passwordStatement->rowCount()) {
+                deleteRememberMeCookie();
+                loginUserById($pdo, $_SESSION['user_id']);
+                $success = 'Password updated successfully.';
+            } else {
+                $error = 'Account changed. Sign in again.';
+            }
         }
     }
 
@@ -78,10 +95,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo && $user) {
 $pageTitle = 'Profile | URPhone';
 $bodyClass = 'catalog-body';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'order_history.php', 'label' => 'My Orders'],
-];
 
 include 'includes/header.php';
 ?>
@@ -103,7 +116,7 @@ include 'includes/header.php';
                 <?php if (!empty($user['profile_photo'])): ?>
                     <img class="profile-photo" src="<?php echo e($user['profile_photo']); ?>" alt="Profile photo">
                 <?php else: ?>
-                    <div class="profile-placeholder"><?php echo strtoupper(substr($user['full_name'], 0, 1)); ?></div>
+                    <div class="profile-placeholder"><?php echo e(mb_strtoupper(mb_substr($user['full_name'], 0, 1))); ?></div>
                 <?php endif; ?>
                 <div>
                     <h2><?php echo e($user['full_name']); ?></h2>
@@ -112,6 +125,7 @@ include 'includes/header.php';
             </div>
 
             <form method="post" enctype="multipart/form-data" class="form-stack">
+                <?= csrfField() ?>
                 <input type="hidden" name="form_action" value="profile">
 
                 <div class="form-field">
@@ -122,6 +136,10 @@ include 'includes/header.php';
                 <div class="form-field">
                     <label for="email">Email</label>
                     <input type="email" id="email" name="email" value="<?php echo e($user['email']); ?>">
+                </div>
+                <div class="form-field">
+                    <label for="email_password">Current password (only for email changes)</label>
+                    <input id="email_password" type="password" name="email_password" autocomplete="current-password">
                 </div>
 
                 <div class="form-field">
@@ -139,17 +157,22 @@ include 'includes/header.php';
         <h2 class="page-title small-title">Change password</h2>
 
         <form method="post" class="form-stack">
+            <?= csrfField() ?>
             <input type="hidden" name="form_action" value="password">
+            <div class="form-field">
+                <label for="current_password">Current password *</label>
+                <input id="current_password" type="password" name="current_password" autocomplete="current-password" required>
+            </div>
 
             <div class="form-field">
-                <label for="new_password">New password</label>
-                <input type="password" id="new_password" name="new_password">
+                <label for="new_password">New password *</label>
+                <input type="password" required autocomplete="new-password" placeholder="Please enter a new password" id="new_password" name="new_password">
                 <p class="password-hint">8-16 characters, combining at least 2 of the following: digits, letters, and special symbols.</p>
             </div>
 
             <div class="form-field">
-                <label for="confirm_password">Confirm password</label>
-                <input type="password" id="confirm_password" name="confirm_password">
+                <label for="confirm_password">Confirm password *</label>
+                <input type="password" required autocomplete="new-password" id="confirm_password" name="confirm_password">
             </div>
 
             <button type="submit" class="primary-btn action-button">Update password</button>

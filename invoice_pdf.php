@@ -32,7 +32,7 @@ if (!$order) {
     redirect('order_history.php');
 }
 
-$itemStatement = $pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC');
+$itemStatement = $pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY line_total DESC, id');
 $itemStatement->execute([$orderId]);
 $orderItems = $itemStatement->fetchAll();
 
@@ -40,9 +40,6 @@ $seller = getStoreProfile();
 $invoiceNumber = generateInvoiceNumber($order['id'], $order['created_at']);
 $paymentReference = generatePaymentReference($order['id'], $order['created_at']);
 $fileName = strtolower($invoiceNumber) . '.pdf';
-$subtotal = (float) $order['total_amount'];
-$shippingFee = 0.00;
-$paidAmount = $subtotal + $shippingFee;
 
 $pdf = new SimplePdf();
 $pdf->addPage();
@@ -164,7 +161,7 @@ $pdf->setTextColor(20, 28, 45);
 $pdf->text(18, $summaryTop + 8, 'Notes', 11, true);
 $pdf->text(18, $summaryTop + 16, '- Goods sold are non-returnable after successful payment.', 9, false);
 $pdf->text(18, $summaryTop + 22, '- Please keep this invoice for warranty and support.', 9, false);
-$pdf->text(18, $summaryTop + 28, '- Payment reference: ' . $paymentReference, 9, false);
+$pdf->text(18, $summaryTop + 28, 'Status: ' . $order['status'] . (isPaid($order) ? ' / ' . $paymentReference : ' / Unpaid'), 9, false);
 
 $pdf->setFillColor(255, 255, 255);
 $pdf->setDrawColor(214, 220, 235);
@@ -176,7 +173,7 @@ $pdf->textRight(194, $summaryTop + 15, formatPrice($order['total_amount'] - $ord
 $pdf->text(124, $summaryTop + 21, 'Shipping Fee', 9, false);
 $pdf->textRight(194, $summaryTop + 21, formatPrice($order['shipping_fee']), 9, true);
 $pdf->line(124, $summaryTop + 25, 195, $summaryTop + 25);
-$pdf->text(124, $summaryTop + 32, 'Total Paid', 11, true);
+$pdf->text(124, $summaryTop + 32, isPaid($order) ? 'Total paid' : 'Order total', 11, true);
 $pdf->textRight(194, $summaryTop + 32, formatPrice($order['total_amount']), 11, true);
 
 drawInvoiceFooter($pdf, $seller, 260);

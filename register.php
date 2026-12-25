@@ -15,8 +15,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Database connection is not available yet. Please check includes/db_connect.php.';
     } elseif ($fullName === '' || $email === '' || $password === '') {
         $error = 'All fields are required.';
-    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $error = 'Please enter a valid email address.';
+    } elseif (strlen($email) > 100 || mb_strlen($fullName) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = 'Enter a valid email and keep both fields within 100 characters.';
     } elseif (!isValidPassword($password)) {
         $error = 'Password must be 8-16 characters, combining at least 2 of: digits, letters, special symbols.';
     } else {
@@ -49,11 +49,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $pageTitle = 'Create account | URPhone';
 $bodyClass = 'auth-page';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'index.php#catalog', 'label' => 'Products'],
-    ['href' => 'login.php', 'label' => 'Sign in'],
-];
 
 include 'includes/header.php';
 ?>
@@ -71,6 +66,7 @@ include 'includes/header.php';
         <?php endif; ?>
 
         <form method="post" class="form-stack" autocomplete="off">
+            <?= csrfField() ?>
             <div class="form-field">
                 <label for="full_name">Full name</label>
                 <input id="full_name" type="text" name="full_name" autocomplete="name" placeholder="Your full name" value="<?php echo e($fullName); ?>">

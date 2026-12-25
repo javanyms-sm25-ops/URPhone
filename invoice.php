@@ -31,7 +31,7 @@ if ($orderId <= 0) {
     if (!$order) {
         $error = 'Invoice not found.';
     } else {
-        $itemStatement = $pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC');
+        $itemStatement = $pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY line_total DESC, id');
         $itemStatement->execute([$orderId]);
         $orderItems = $itemStatement->fetchAll();
     }
@@ -39,7 +39,7 @@ if ($orderId <= 0) {
 
 $seller = getStoreProfile();
 $invoiceNumber = $order ? generateInvoiceNumber($order['id'], $order['created_at']) : '';
-$paymentReference = $order ? generatePaymentReference($order['id'], $order['created_at']) : '';
+$paymentReference = $order && isPaid($order) ? generatePaymentReference($order['id'], $order['created_at']) : 'Not collected';
 $subtotal = $order ? (float)$order['total_amount'] - (float)$order['shipping_fee'] : 0;
 $shippingFee = $order ? (float)$order['shipping_fee'] : 0;
 $totalPaid = $order ? (float)$order['total_amount'] : 0;
@@ -49,18 +49,10 @@ $bodyClass = 'catalog-body';
 $basePath = '';
 $backLink = 'order_history.php';
 $backLabel = 'Back to My Orders';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'order_history.php', 'label' => 'My Orders'],
-];
 
 if (isAdmin()) {
     $backLink = 'admin/orders.php';
     $backLabel = 'Back to Admin Orders';
-    $navLinks = [
-        ['href' => 'index.php', 'label' => 'Home'],
-        ['href' => 'admin/orders.php', 'label' => 'Admin Orders'],
-    ];
 }
 
 include 'includes/header.php';
@@ -120,10 +112,10 @@ include 'includes/header.php';
                 <div class="invoice-box">
                     <p class="invoice-box-label">Payment Details</p>
                     <p><strong>Payment Method:</strong> <?php echo e($order['payment_method']); ?></p>
-                    <p><strong>Payment Status:</strong> <?php echo e($order['status']); ?></p>
+                    <p><strong>Order status:</strong> <?php echo e($order['status']); ?></p>
                     <p><strong>Subtotal:</strong> <?php echo formatPrice($order['total_amount'] - $order['shipping_fee']); ?></p>
                     <p><strong>Shipping Fee:</strong> <?php echo formatPrice($order['shipping_fee']); ?></p>
-                    <p><strong>Total Paid:</strong> <?php echo formatPrice($order['total_amount']); ?></p>
+                    <p><strong>Order total:</strong> <?php echo formatPrice($order['total_amount']); ?></p>
                 </div>
             </div>
 
@@ -172,7 +164,7 @@ include 'includes/header.php';
                         <strong><?php echo formatPrice($shippingFee); ?></strong>
                     </div>
                     <div class="invoice-total-line total">
-                        <span>Total Paid</span>
+                        <span><?= isPaid($order) ? 'Total paid' : 'Order total' ?></span>
                         <strong><?php echo formatPrice($totalPaid); ?></strong>
                     </div>
                 </div>
@@ -180,6 +172,9 @@ include 'includes/header.php';
 
             <div class="invoice-actions">
                 <!-- Generate downloadable PDF invoice for the selected order. -->
+                <?php if (isPaid($order) && $order['user_id'] == $_SESSION['user_id']): ?>
+                    <a class="card-link invoice-link" href="review.php?order_id=<?= $orderId ?>">Review products</a>
+                <?php endif; ?>
                 <a href="invoice_pdf.php?id=<?php echo (int) $order['id']; ?>" class="card-link invoice-link" target="_blank">Open PDF</a>
                 <a href="invoice_pdf.php?id=<?php echo (int) $order['id']; ?>&download=1" class="card-link invoice-link">Download PDF</a>
                 <a href="<?php echo e($backLink); ?>" class="card-link invoice-link"><?php echo e($backLabel); ?></a>

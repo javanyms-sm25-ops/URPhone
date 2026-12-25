@@ -1,6 +1,11 @@
 <?php
 if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+    session_name('URPHONESESSID');
+    session_start(['use_strict_mode' => true, 'cookie_httponly' => true,
+        'cookie_samesite' => 'Lax', 'cookie_secure' => !empty($_SERVER['HTTPS'])]);
+    header('Referrer-Policy: same-origin');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
 }
 
 // Start session and load all core system files needed by the website.
@@ -8,9 +13,7 @@ require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/catalog_data.php';
 require_once __DIR__ . '/product_features.php';
-
-// Automatically log in user if remember-me data exists.
-loadRememberedUser($pdo);
+require_once __DIR__ . '/orders.php';
 
 if ($pdo === null && php_sapi_name() !== 'cli') {
     http_response_code(503);
@@ -35,4 +38,37 @@ if ($pdo === null && php_sapi_name() !== 'cli') {
     echo '</body>';
     echo '</html>';
     exit;
+}
+
+// Only gallery and cart forms accept grouped input.
+foreach ([$_GET, $_POST] as $params) {
+    foreach ($params as $name => $value) {
+        if (is_array($value) && (!in_array($name, ['quantities', 'image_urls', 'remove_photo'], true)
+            || count(array_filter($value, 'is_array')) > 0)) {
+            http_response_code(400);
+            exit('Invalid form data.');
+        }
+    }
+}
+
+if ($pdo && isLoggedIn()) {
+    $check = $pdo->prepare('SELECT full_name, role, session_version FROM users WHERE id = ? AND is_active = 1 AND archived_at IS NULL');
+    $check->execute([$_SESSION['user_id']]);
+    $account = $check->fetch();
+    if (!$account || $account['session_version'] !== ($_SESSION['version'] ?? null)) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        deleteRememberMeCookie();
+        setFlashMessage('error', 'Your session has ended. Sign in again.');
+    } else {
+        $_SESSION['role'] = $account['role'];
+        $_SESSION['user_name'] = $account['full_name'];
+    }
+}
+loadRememberedUser($pdo);
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (empty($_SESSION['csrf'])
+    || !is_string($_POST['csrf'] ?? null) || !hash_equals($_SESSION['csrf'], $_POST['csrf']))) {
+    http_response_code(403);
+    exit('This form expired. Reload the page and try again.');
 }

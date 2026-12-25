@@ -1,14 +1,9 @@
 <?php
-session_start();
-require_once 'includes/db_connect.php';
-require_once 'includes/helpers.php';
-
-if (isset($_SESSION['user_id'])) {
-    clearRememberMeToken($pdo, $_SESSION['user_id']);
+require_once 'includes/app.php';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    clearRememberMeToken($pdo, $_SESSION['user_id'] ?? null);
+    $_SESSION = [];
+    session_regenerate_id(true);
+    setFlashMessage('success', 'You have logged out.');
 }
-
-session_unset();
-session_destroy();
-session_start();
-setFlashMessage('success', 'You have logged out.');
 redirect('index.php');

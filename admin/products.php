@@ -1,595 +1,255 @@
 <?php
 require_once '../includes/app.php';
 require_once '../includes/auth.php';
-
 require_admin();
 
-$error = '';
-$success = '';
-$editProduct = null;
-$brand = '';
-$title = '';
-$currentPrice = '';
-$discountPrice = '';
-$description = '';
-$stock = '0';
-$productImages = [];
-$color = '';
-$storage = '';
-$ram = '';
-$displaySize = '';
-$processor = '';
-$rearCamera = '';
-$frontCamera = '';
-$battery = '';
-$operatingSystem = '';
-$connectivity = '';
-
-$search = trim($_GET['search'] ?? '');
-// Admin page for adding, editing, and managing product records.
-if (!$pdo) {
-    $error = 'Database is not connected. Import sql/database.sql first.';
+function previewPath(string $path): string
+{
+    return str_starts_with($path, 'assets/') ? '../' . $path : $path;
 }
 
-if ($pdo && isset($_GET['edit'])) {
-    $productId = (int) $_GET['edit'];
-    $statement = $pdo->prepare('SELECT * FROM products WHERE id = ? LIMIT 1');
-    $statement->execute([$productId]);
-    $editProduct = $statement->fetch();
+function productSnapshot(array $product, array $photos): string
+{
+    return hash('sha256', serialize([$product, $photos]));
+}
 
-    if ($editProduct) {
-        $brand = $editProduct['brand'];
-        $title = $editProduct['title'];
-        $currentPrice = $editProduct['current_price'];
-        $discountPrice = $editProduct['discount_price'];
-        $description = $editProduct['description'];
-        $stock = $editProduct['stock'];
-        $color = $editProduct['color'] ?? '';
-        $storage = $editProduct['storage'] ?? '';
-        $ram = $editProduct['ram'] ?? '';
-        $displaySize = $editProduct['display_size'] ?? '';
-        $processor = $editProduct['processor'] ?? '';
-        $rearCamera = $editProduct['rear_camera'] ?? '';
-        $frontCamera = $editProduct['front_camera'] ?? '';
-        $battery = $editProduct['battery'] ?? '';
-        $operatingSystem = $editProduct['operating_system'] ?? '';
-        $connectivity = $editProduct['connectivity'] ?? '';
-
-        // Load product images - main image is in products.url, additional images in product_images
-        $productImages = [];
-        
-        $imagesStmt = $pdo->prepare('SELECT * FROM product_images WHERE product_id = ? ORDER BY sort_order ASC');
-        $imagesStmt->execute([$productId]);
-        $productImages = $imagesStmt->fetchAll(PDO::FETCH_ASSOC);
-
+function productPhotos(array $existing): array
+{
+    $urls = $_POST['image_urls'] ?? [];
+    $files = $_FILES['product_photos'] ?? [];
+    $result = [];
+    $errors = $files['error'] ?? [];
+    if (!is_array($urls) || !is_array($errors) || array_filter($errors, fn($codes) => !is_array($codes))) {
+        throw new DomainException('Invalid gallery submission.');
     }
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
-    $formAction = $_POST['form_action'] ?? '';
-    $productId = (int) ($_POST['product_id'] ?? 0);
-    $brand = trim($_POST['brand'] ?? '');
-    $title = trim($_POST['title'] ?? '');
-    $currentPrice = trim($_POST['current_price'] ?? '0');
-    $discountPrice = trim($_POST['discount_price'] ?? '0');
-    $description = trim($_POST['description'] ?? '');
-    $stock = trim($_POST['stock'] ?? '0');
-    $color = trim($_POST['color'] ?? '');
-    $storage = trim($_POST['storage'] ?? '');
-    $ram = trim($_POST['ram'] ?? '');
-    $displaySize = trim($_POST['display_size'] ?? '');
-    $processor = trim($_POST['processor'] ?? '');
-    $rearCamera = trim($_POST['rear_camera'] ?? '');
-    $frontCamera = trim($_POST['front_camera'] ?? '');
-    $battery = trim($_POST['battery'] ?? '');
-    $operatingSystem = trim($_POST['operating_system'] ?? '');
-    $connectivity = trim($_POST['connectivity'] ?? '');
-    $imageUrls = $_POST['image_urls'] ?? [];
-    $existingImageIds = $_POST['existing_image_ids'] ?? [];
-    $deleteImageIds = $_POST['delete_image_ids'] ?? [];
-
-    if ($formAction === 'delete') {
-        // Delete product and its images
-        $pdo->prepare('DELETE FROM product_images WHERE product_id = ?')->execute([$productId]);
-        $pdo->prepare('DELETE FROM products WHERE id = ?')->execute([$productId]);
-        $success = 'Product deleted successfully.';
-        $editProduct = null;
-        // Reset form fields...
-    } elseif ($formAction === 'add' || $formAction === 'edit') {
-        // Handle deletion of selected existing images first
-        if (!empty($deleteImageIds)) {
-            $deleteIds = explode(',', $deleteImageIds);
-            foreach ($deleteIds as $imageId) {
-                $imageId = (int) trim($imageId);
-                if ($imageId > 0) {
-                    deleteProductImage($pdo, $imageId);
-                }
-            }
+    foreach ($urls as $slot => $url) {
+        if (isset($_POST['remove_photo'][$slot])) {
+            continue;
         }
-
-        // Handle file uploads
-        $uploadedImagesBySlot = [];
-        $uploadErrors = [];
-        $fileIndex = 0;
-        if (isset($_FILES['product_photos'])) {
-            foreach ($_FILES['product_photos']['tmp_name'] as $inputIndex => $tmpNames) {
-                // Handle multiple files per input (when multiple attribute is used)
-                if (is_array($tmpNames)) {
-                    foreach ($tmpNames as $subIndex => $tmpName) {
-                        $uploadError = $_FILES['product_photos']['error'][$inputIndex][$subIndex];
-                        if ($uploadError !== UPLOAD_ERR_OK && $uploadError !== UPLOAD_ERR_NO_FILE) {
-                            switch ($uploadError) {
-                                case UPLOAD_ERR_INI_SIZE:
-                                case UPLOAD_ERR_FORM_SIZE:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " is too large. Maximum file size is " . ini_get('upload_max_filesize') . ".";
-                                    break;
-                                case UPLOAD_ERR_PARTIAL:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " was only partially uploaded.";
-                                    break;
-                                case UPLOAD_ERR_NO_TMP_DIR:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: temporary directory missing.";
-                                    break;
-                                case UPLOAD_ERR_CANT_WRITE:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: cannot write to disk.";
-                                    break;
-                                case UPLOAD_ERR_EXTENSION:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: file upload stopped by extension.";
-                                    break;
-                                default:
-                                    $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed with error code: " . $uploadError . ".";
-                                    break;
-                            }
-                        } elseif (!empty($tmpName) && $uploadError === UPLOAD_ERR_OK) {
-                            $uploadedFile = uploadImageFromFile(
-                                $tmpName,
-                                $_FILES['product_photos']['name'][$inputIndex][$subIndex],
-                                __DIR__ . '/../assets/uploads/products',
-                                'product'
-                            );
-
-                            if ($uploadedFile !== '') {
-                                $uploadedImagesBySlot[$inputIndex][] = 'assets/uploads/products/' . $uploadedFile;
-                            } else {
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: invalid file type or upload error. Only JPEG, PNG, and WebP images are allowed.";
-                            }
-                        }
-                        $fileIndex++;
-                    }
-                } else {
-                    // Handle single file per input
-                    $uploadError = $_FILES['product_photos']['error'][$inputIndex];
-                    if ($uploadError !== UPLOAD_ERR_OK && $uploadError !== UPLOAD_ERR_NO_FILE) {
-                        switch ($uploadError) {
-                            case UPLOAD_ERR_INI_SIZE:
-                            case UPLOAD_ERR_FORM_SIZE:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " is too large. Maximum file size is " . ini_get('upload_max_filesize') . ".";
-                                break;
-                            case UPLOAD_ERR_PARTIAL:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " was only partially uploaded.";
-                                break;
-                            case UPLOAD_ERR_NO_TMP_DIR:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: temporary directory missing.";
-                                break;
-                            case UPLOAD_ERR_CANT_WRITE:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: cannot write to disk.";
-                                break;
-                            case UPLOAD_ERR_EXTENSION:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: file upload stopped by extension.";
-                                break;
-                            default:
-                                $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed with error code: " . $uploadError . ".";
-                                break;
-                        }
-                    } elseif (!empty($tmpNames) && $uploadError === UPLOAD_ERR_OK) {
-                        $uploadedFile = uploadImageFromFile(
-                            $tmpNames,
-                            $_FILES['product_photos']['name'][$inputIndex],
-                            __DIR__ . '/../assets/uploads/products',
-                            'product'
-                        );
-
-                        if ($uploadedFile !== '') {
-                            $uploadedImagesBySlot[$inputIndex][] = 'assets/uploads/products/' . $uploadedFile;
-                        } else {
-                            $uploadErrors[] = "Image " . ($fileIndex + 1) . " upload failed: invalid file type or upload error. Only JPEG, PNG, and WebP images are allowed.";
-                        }
-                    }
-                    $fileIndex++;
-                }
+        $uploaded = [];
+        foreach ($files['error'][$slot] ?? [] as $i => $code) {
+            if ($code === UPLOAD_ERR_NO_FILE) {
+                continue;
             }
+            $name = $code === UPLOAD_ERR_OK ? uploadImageFromFile($files['tmp_name'][$slot][$i],
+                $files['name'][$slot][$i], __DIR__ . '/../assets/uploads/products', 'phone') : '';
+            if (!$name) {
+                throw new DomainException('Choose a JPEG, PNG or WebP file within the upload limit.');
+            }
+            $uploaded[] = 'assets/uploads/products/' . $name;
         }
-
-        // If there are upload errors, show them
-        if (!empty($uploadErrors)) {
-            $error = implode("\n", $uploadErrors);
-        } else {
-            // Combine URL inputs with uploaded files using the same form slot order
-            $finalImages = [];
-
-            foreach ($imageUrls as $index => $url) {
-                if (!empty($uploadedImagesBySlot[$index])) {
-                    foreach ($uploadedImagesBySlot[$index] as $uploadedImage) {
-                        $finalImages[] = $uploadedImage;
-                    }
-                } else {
-                    $finalUrl = trim($url);
-                    if (!empty($finalUrl)) {
-                        $finalImages[] = $finalUrl;
-                    }
-                }
+        if ($uploaded) {
+            array_push($result, ...$uploaded);
+        } elseif (trim($url) !== '') {
+            $url = trim($url);
+            $local = str_starts_with($url, 'assets/') && !str_contains($url, '..') && !str_contains($url, '\\')
+                && preg_match('/\.(jpe?g|png|webp|gif)$/iD', $url) && is_file(__DIR__ . '/../' . $url);
+            $remote = preg_match('#^https?://#i', $url) && filter_var($url, FILTER_VALIDATE_URL);
+            if (strlen($url) > 255 || (!$local && !$remote && !in_array($url, $existing, true))) {
+                throw new DomainException('Choose an existing image in assets/ or a valid image URL.');
             }
-
-            // Add any uploaded images from slots beyond the provided URL inputs
-            foreach ($uploadedImagesBySlot as $slotIndex => $images) {
-                if (!isset($imageUrls[$slotIndex])) {
-                    foreach ($images as $uploadedImage) {
-                        $finalImages[] = $uploadedImage;
-                    }
-                }
-            }
-
-            // Reindex final images array so first image becomes main image even if earlier slots were blank
-            $finalImages = array_values($finalImages);
-
-            if ($brand === '' || $title === '') {
-                $error = 'Brand and title are required.';
-            } elseif (empty($finalImages)) {
-                $error = 'At least one product image is required.';
-            } elseif ($formAction === 'add' && (float) $currentPrice <= 0) {
-                $error = 'Current price is required for new products.';
-            } else {
-                // No validation errors, proceed with database operation
-                if ($formAction === 'add') {
-                    // Insert product
-                    $mainImageUrl = $finalImages[0] ?? ''; // First image is main product image
-                    $insertStatement = $pdo->prepare('INSERT INTO products (brand, title, url, current_price, discount_price, description, stock, color, storage, ram, display_size, processor, rear_camera, front_camera, battery, operating_system, connectivity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-                    $insertStatement->execute([$brand, $title, $mainImageUrl, $currentPrice, $discountPrice, $description, $stock, $color, $storage, $ram, $displaySize, $processor, $rearCamera, $frontCamera, $battery, $operatingSystem, $connectivity]);
-                    $newProductId = $pdo->lastInsertId();
-
-                    // Insert additional images (skip the first one as it's the main image)
-                    for ($i = 1; $i < count($finalImages); $i++) {
-                        addProductImage($pdo, $newProductId, $finalImages[$i], 0, $i - 1);
-                    }
-
-                    $success = 'Product added successfully.';
-                    // Reset form...
-                } elseif ($formAction === 'edit') {
-                    // Update product
-                    $mainImageUrl = $finalImages[0] ?? ''; // First image is main product image
-                    $updateStatement = $pdo->prepare('UPDATE products SET brand = ?, title = ?, url = ?, current_price = ?, discount_price = ?, description = ?, stock = ?, color = ?, storage = ?, ram = ?, display_size = ?, processor = ?, rear_camera = ?, front_camera = ?, battery = ?, operating_system = ?, connectivity = ? WHERE id = ?');
-                    $updateStatement->execute([$brand, $title, $mainImageUrl, $currentPrice, $discountPrice, $description, $stock, $color, $storage, $ram, $displaySize, $processor, $rearCamera, $frontCamera, $battery, $operatingSystem, $connectivity, $productId]);
-
-                    // Delete existing images and re-insert additional images (skip the first one as it's the main image)
-                    $pdo->prepare('DELETE FROM product_images WHERE product_id = ?')->execute([$productId]);
-                    for ($i = 1; $i < count($finalImages); $i++) {
-                        addProductImage($pdo, $productId, $finalImages[$i], 0, $i - 1);
-                    }
-
-                    $success = 'Product updated successfully.';
-                }
-            }
+            $result[] = $url;
+        } elseif (isset($existing[$slot])) {
+            throw new DomainException('Replace the photo or select Remove.');
         }
     }
-}
-
-$products = [];
-
-if ($pdo) {
-    $query = 'SELECT * FROM products';
-    $params = [];
-
-    if ($search !== '') {
-        $query .= ' WHERE brand LIKE ? OR title LIKE ? OR description LIKE ?';
-        $params = ["%$search%", "%$search%", "%$search%"];
+    if (!$result || array_diff_key($existing, $urls)) {
+        throw new DomainException('Keep at least one photo and submit the complete gallery.');
     }
-
-    $query .= ' ORDER BY id ASC';
-    $listStatement = $pdo->prepare($query);
-    $listStatement->execute($params);
-    $products = $listStatement->fetchAll();
+    return $result;
 }
 
-$pageTitle = 'Admin Products | URPhone';
-$bodyClass = 'catalog-body';
-$basePath = '../';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Dashboard'],
-    ['href' => 'orders.php', 'label' => 'Orders'],
-    ['href' => '../logout.php', 'label' => 'Logout'],
+$fields = [
+    'brand' => ['Brand',50], 'title' => ['Model',255], 'discount_price' => ['Regular price (RM)',11],
+    'current_price' => ['Sale price (RM, optional)',11], 'stock' => ['Stock',9],
+    'color' => ['Colour',100], 'storage' => ['Storage',50], 'ram' => ['RAM',50],
+    'display_size' => ['Display',100], 'processor' => ['Processor',255], 'rear_camera' => ['Rear camera',255],
+    'front_camera' => ['Front camera',255], 'battery' => ['Battery',100], 'operating_system' => ['Operating system',100],
+    'connectivity' => ['Connectivity',100], 'description' => ['Description',15000],
 ];
+$basePath = '../';
+$pageTitle = 'Products | URPhone';
+$id = (int) ($_GET['edit'] ?? 0);
+$editing = $id > 0 || isset($_GET['new']);
+$search = trim($_GET['search'] ?? '');
+$archived = isset($_GET['archive']);
+$error = '';
+$product = [];
+$photos = [];
+if ($id) {
+    $q = $pdo->prepare('SELECT * FROM products WHERE id = ?');
+    $q->execute([$id]);
+    $product = $q->fetch();
+    if (!$product) {
+        setFlashMessage('error', 'Product not found.');
+        redirect('products.php');
+    }
+    $photos = getProductImages($pdo, $id);
+}
+$version = productSnapshot($product, $photos);
+$urls = $id ? [$product['url'], ...array_column($photos,'url')] : [];
+$values = $product;
+if ($product && !getWasPrice($product)) {
+    $values['discount_price'] = getNowPrice($product);
+    $values['current_price'] = '';
+}
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['form_action'] ?? '';
+    if (in_array($action, ['archive','restore'], true)) {
+        $sql = $action === 'archive' ? 'NOW()' : 'NULL';
+        $pdo->prepare("UPDATE products SET archived_at = $sql WHERE id = ?")->execute([(int) $_POST['product_id']]);
+        setFlashMessage('success', $action === 'archive' ? 'Product archived.' : 'Product restored.');
+        redirect('products.php?' . http_build_query($_GET));
+    }
+    try {
+        if (!$editing || $action !== 'save' || ($_POST['version'] ?? '') !== $version) {
+            throw new DomainException('Product changed. Reload before editing.');
+        }
+        $values = [];
+        foreach ($fields as $key => [$label,$length]) {
+            $values[$key] = trim($_POST[$key] ?? '');
+            if (mb_strlen($values[$key]) > $length) {
+                throw new DomainException("$label exceeds $length characters.");
+            }
+        }
+        $money = '/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/D';
+        $regular = $values['discount_price'];
+        $sale = $values['current_price'] = $values['current_price'] === '' ? '0' : $values['current_price'];
+        if (!$values['brand'] || !$values['title'] || !ctype_digit($values['stock'])) {
+            throw new DomainException('Enter a brand, model and non-negative whole stock quantity.');
+        }
+        if (!preg_match($money, $regular) || !preg_match($money, $sale) || $regular <= 0 || $sale > $regular) {
+            throw new DomainException('Enter a positive regular price. Sale price cannot exceed regular price.');
+        }
+        $images = productPhotos($urls);
+        $values['url'] = array_shift($images);
+        $pdo->beginTransaction();
+        if ($id) {
+            $q = $pdo->prepare('SELECT * FROM products WHERE id = ? FOR UPDATE');
+            $q->execute([$id]);
+            $locked = $q->fetch();
+            if (!$locked || productSnapshot($locked, getProductImages($pdo, $id)) !== $version) {
+                throw new DomainException('Stock or product changed. Reload before editing.');
+            }
+            $set = implode(' = ?, ', array_keys($values)) . ' = ?';
+            $pdo->prepare("UPDATE products SET $set WHERE id = ?")->execute([...array_values($values), $id]);
+        } else {
+            $columns = implode(', ', array_keys($values));
+            $bind = implode(',', array_fill(0,count($values),'?'));
+            $pdo->prepare("INSERT INTO products ($columns) VALUES ($bind)")->execute(array_values($values));
+            $id = (int) $pdo->lastInsertId();
+        }
+        // Keep photo records intact when only product metadata changed.
+        foreach ($photos as $photo) {
+            if (!in_array($photo['url'], $images, true)) {
+                $pdo->prepare('DELETE FROM product_images WHERE id = ? AND product_id = ?')->execute([$photo['id'], $id]);
+            }
+        }
+        $byUrl = array_column($photos, 'id', 'url');
+        foreach (array_unique($images) as $pos => $url) {
+            if (isset($byUrl[$url])) {
+                $pdo->prepare('UPDATE product_images SET sort_order = ? WHERE id = ? AND product_id = ?')
+                    ->execute([$pos, $byUrl[$url], $id]);
+            } else {
+                $pdo->prepare('INSERT INTO product_images (product_id, url, sort_order) VALUES (?,?,?)')->execute([$id, $url, $pos]);
+            }
+        }
+        $pdo->commit();
+        setFlashMessage('success', "Product #$id saved.");
+        redirect('products.php');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $error = $e instanceof DomainException ? $e->getMessage() : 'Product not saved. Check all fields and try again.';
+    }
+}
+
+if (!$editing) {
+    $where = $archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL';
+    if (isset($_GET['low'])) {
+        $where .= ' AND stock < 5';
+    }
+    $q = $pdo->prepare("SELECT * FROM products WHERE $where AND (id LIKE ? OR title LIKE ? OR brand LIKE ? OR description LIKE ?) ORDER BY id");
+    $q->execute(array_fill(0,4,"%$search%"));
+    $products = $q->fetchAll();
+    $gallery = [];
+    foreach ($pdo->query('SELECT product_id,url FROM product_images ORDER BY sort_order,id') as $row) {
+        $gallery[$row['product_id']][] = $row['url'];
+    }
+}
 include '../includes/header.php';
 ?>
-
-<main class="page-shell container two-column-layout admin-layout">
-    <section class="panel-card">
-        <p class="eyebrow">Admin product form</p>
-        <h1 class="page-title"><?php echo $editProduct ? 'Edit product' : 'Add product'; ?></h1>
-
-        <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo nl2br(e($error)); ?></div>
-        <?php endif; ?>
-        <?php if ($success !== ''): ?>
-            <div class="auth-feedback success"><?php echo e($success); ?></div>
-        <?php endif; ?>
-
-        <form method="post" enctype="multipart/form-data" class="form-stack">
-            <input type="hidden" name="form_action" value="<?php echo $editProduct ? 'edit' : 'add'; ?>">
-            <input type="hidden" name="product_id" value="<?php echo (int) ($editProduct['id'] ?? 0); ?>">
-            <input type="hidden" name="delete_image_ids" id="delete_image_ids" value="">
-
-            <div class="form-field">
-                <label for="brand">Brand</label>
-                <input type="text" id="brand" name="brand" value="<?php echo e($brand); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="title">Title</label>
-                <input type="text" id="title" name="title" value="<?php echo e($title); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="current_price">Current price</label>
-                <input type="text" id="current_price" name="current_price" value="<?php echo e($currentPrice); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="discount_price">Discount price</label>
-                <input type="text" id="discount_price" name="discount_price" value="<?php echo e($discountPrice); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="description">Description</label>
-                <textarea id="description" name="description" rows="4"><?php echo e($description); ?></textarea>
-            </div>
-
-            <div class="form-field">
-                <label for="stock">Stock</label>
-                <input type="number" id="stock" name="stock" value="<?php echo e($stock); ?>">
-            </div>
-
-            <div class="form-field">
-                <label>Product Images</label>
-                <p class="form-help-text">Supported formats: JPEG, PNG, WebP. Maximum file size: <?php echo ini_get('upload_max_filesize'); ?>. First image will be the main product image. Uploaded files take precedence over URLs. You can select multiple files at once or add more image slots.</p>
-                <div class="image-upload-section">
-                    <div class="image-upload-grid">
-                        <!-- Main product image -->
-                        <div class="image-upload-card main-image-card">
-                            <div class="image-upload-item">
-                                <div class="image-upload-top">
-                                    <div class="image-upload-fields">
-                                        <div class="upload-field">
-                                            <label>Main Image URL</label>
-                                            <input type="text" name="image_urls[]" value="<?php echo e($editProduct['url'] ?? ''); ?>" placeholder="Main product image URL" class="image-url-input" required>
-                                        </div>
-
-                                        <div class="upload-field">
-                                            <label>Upload files (multiple allowed)</label>
-                                            <input type="file" name="product_photos[]" accept="image/*" multiple class="image-file-input">
-                                        </div>
-                                    </div>
-
-                                    <?php if (!empty($editProduct['url'])): ?>
-                                        <img src="<?php echo e($editProduct['url']); ?>" alt="Main product image" class="image-preview">
-                                    <?php endif; ?>
-                                </div>
-
-                                <div class="image-upload-actions">
-                                    <span class="main-image-label">Main Product Image</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Additional product images -->
-                        <?php foreach ($productImages as $index => $image): ?>
-                            <div class="image-upload-card">
-                                <div class="image-upload-item">
-                                    <div class="image-upload-top">
-                                        <div class="image-upload-fields">
-                                            <input type="hidden" name="existing_image_ids[]" value="<?php echo (int) $image['id']; ?>">
-                                            <div class="upload-field">
-                                                <label>Image URL</label>
-                                            <input type="text" name="image_urls[]" value="<?php echo e($image['url']); ?>" placeholder="Image URL" class="image-url-input">
-                                            </div>
-
-                                            <div class="upload-field">
-                                                <label>Upload file</label>
-                                                <input type="file" name="product_photos[]" accept="image/*" multiple class="image-file-input">
-                                            </div>
-                                        </div>
-
-                                        <?php if (!empty($image['url'])): ?>
-                                            <img src="<?php echo e($image['url']); ?>" alt="Existing image" class="image-preview">
-                                        <?php endif; ?>
-                                    </div>
-
-                                    <div class="image-upload-actions">
-                                        <label class="delete-image-select">
-                                            <input type="checkbox" class="delete-image-checkbox">
-                                            Delete this photo
-                                        </label>
-                                        <button type="button" class="remove-image-btn">Remove</button>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
-                    <div class="image-upload-actions-row">
-                        <button type="button" id="delete-selected-images" class="danger-text">Delete selected photos</button>
-                        <button type="button" id="add-image-btn" class="secondary-btn">Add Another Image</button>
-                    </div>
-                    <p class="help-text">You can add multiple images by URL or upload files. Check the boxes and click delete to remove selected existing photos.</p>
+<main class="page-shell container">
+    <?php if ($editing): ?>
+    <div class="row-head">
+        <h1 class="page-title"><?= $id ? "Edit product #$id" : 'Add product' ?></h1><a href="products.php">Back to products</a>
+    </div>
+    <?php if ($error): ?><p class="auth-feedback error"><?= e($error) ?></p><?php endif; ?>
+    <form method="post" enctype="multipart/form-data" class="panel-card edit-phone">
+        <?= csrfField() ?>
+        <input type="hidden" name="version" value="<?= e($_POST['version'] ?? $version) ?>">
+        <input type="hidden" name="form_action" value="save">
+        <?php foreach ($fields as $key => [$label,$length]): ?>
+            <label><?= e($label) ?>
+                <?php if ($key === 'description'): ?>
+                    <textarea name="description" rows="3" maxlength="<?= $length ?>"><?= e($values[$key] ?? '') ?></textarea>
+                <?php else: ?>
+                    <input name="<?= $key ?>" maxlength="<?= $length ?>" value="<?= e($values[$key] ?? '') ?>"
+                        <?= in_array($key,['stock','brand','title','discount_price']) ? 'required' : '' ?>
+                        <?= $key === 'stock' ? 'type="number" min="0"' : (str_contains($key,'price') ? 'type="number" min="0" step="0.01"' : '') ?>>
+                <?php endif; ?>
+            </label>
+        <?php endforeach; ?>
+        <div class="photo-editor">
+            <div class="row-head"><h2>Product photos</h2><button type="button" id="add-image-btn" class="action-btn"><?= icon('Plus',16) ?> Add image</button></div>
+            <p>First photo is the cover. JPEG, PNG or WebP, up to 5 MB per file. Uploads replace the URL.</p>
+            <div id="photo-slots">
+            <?php foreach (($urls ?: ['']) as $slot => $url): ?>
+                <div class="photo-slot">
+                    <?php if ($url): ?><img src="<?= e(previewPath($url)) ?>" alt="Photo <?= $slot + 1 ?>"><?php endif; ?>
+                    <input aria-label="Photo URL" name="image_urls[<?= $slot ?>]" value="<?= e($url) ?>" placeholder="Image URL">
+                    <input aria-label="Upload photos" type="file" name="product_photos[<?= $slot ?>][]" accept="image/jpeg,image/png,image/webp" multiple>
+                    <label><input type="checkbox" name="remove_photo[<?= $slot ?>]"> Remove</label>
                 </div>
+            <?php endforeach; ?>
             </div>
-
-            <div class="form-field">
-                <label for="color">Color</label>
-                <input type="text" id="color" name="color" value="<?php echo e($color); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="storage">Storage</label>
-                <input type="text" id="storage" name="storage" value="<?php echo e($storage); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="ram">RAM</label>
-                <input type="text" id="ram" name="ram" value="<?php echo e($ram); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="display_size">Display</label>
-                <input type="text" id="display_size" name="display_size" value="<?php echo e($displaySize); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="processor">Processor</label>
-                <input type="text" id="processor" name="processor" value="<?php echo e($processor); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="rear_camera">Rear camera</label>
-                <input type="text" id="rear_camera" name="rear_camera" value="<?php echo e($rearCamera); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="front_camera">Front camera</label>
-                <input type="text" id="front_camera" name="front_camera" value="<?php echo e($frontCamera); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="battery">Battery</label>
-                <input type="text" id="battery" name="battery" value="<?php echo e($battery); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="operating_system">Operating system</label>
-                <input type="text" id="operating_system" name="operating_system" value="<?php echo e($operatingSystem); ?>">
-            </div>
-
-            <div class="form-field">
-                <label for="connectivity">Connectivity</label>
-                <input type="text" id="connectivity" name="connectivity" value="<?php echo e($connectivity); ?>">
-            </div>
-
-            <button type="submit" class="primary-btn action-button"><?php echo $editProduct ? 'Update product' : 'Add product'; ?></button>
-        </form>
-    </section>
-
-    <section class="panel-card wide-card">
-        <p class="eyebrow">Product listing</p>
-        <h2 class="page-title small-title">All products</h2>
-
-        <form method="get" class="search-form">
-            <div class="search-controls">
-                <input type="text" class="search-input" name="search" placeholder="Search by brand, title or description" value="<?php echo e($search); ?>">
-                <div class="search-actions">
-                    <button type="submit" class="action-button search-button">Search</button>
-                    <?php if ($search !== ''): ?>
-                        <a href="products.php" class="text-btn clear-button">Clear</a>
-                    <?php endif; ?>
-                </div>
-            </div>
-        </form>
-
-        <div class="simple-table-wrap">
-            <table class="simple-table">
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Brand</th>
-                        <th>Title</th>
-                        <th>Price</th>
-                        <th>Storage</th>
-                        <th>Stock</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($products as $product): ?>
-                        <tr class="<?php echo ((int)$product['stock'] < 5) ? 'low-stock' : ''; ?>">
-                            <td><?php echo (int) $product['id']; ?></td>
-                            <td><?php echo e($product['brand']); ?></td>
-                            <td><?php echo e($product['title']); ?></td>
-                            <td><?php echo formatPrice(getNowPrice($product)); ?></td>
-                            <td><?php echo e($product['storage'] ?? '-'); ?></td>
-                            <td><?php echo (int) $product['stock']; ?><?php if ((int)$product['stock'] < 5): ?> <span class="low-stock-alert">⚠️ Low</span><?php endif; ?></td>
-                            <td>
-                                <a class="text-btn" href="products.php?edit=<?php echo (int) $product['id']; ?>">Edit</a>
-                                <form method="post" class="inline-form">
-                                    <input type="hidden" name="form_action" value="delete">
-                                    <input type="hidden" name="product_id" value="<?php echo (int) $product['id']; ?>">
-                                    <button type="submit" class="text-btn danger-text">Delete</button>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
         </div>
-    </section>
-</main>
-
-<script>
-$(document).ready(function() {
-    var $imageUploadGrid = $('.image-upload-grid');
-    var $addImageBtn = $('#add-image-btn');
-
-    $addImageBtn.on('click', function() {
-        var $imageCard = $('<div>').addClass('image-upload-card').html(`
-            <div class="image-upload-item">
-                <div class="image-upload-top">
-                    <div class="image-upload-fields">
-                        <div class="upload-field">
-                            <label>Image URL</label>
-                            <input type="text" name="image_urls[]" placeholder="Image URL" class="image-url-input">
-                        </div>
-                        <div class="upload-field">
-                            <label>Upload file</label>
-                            <input type="file" name="product_photos[]" accept="image/*" multiple class="image-file-input">
-                        </div>
-                    </div>
-                </div>
-                <div class="image-upload-actions">
-                    <button type="button" class="remove-image-btn">Remove</button>
-                </div>
+        <button class="primary-btn"><?= $id ? 'Update product' : 'Add product' ?></button>
+    </form>
+    <?php else: ?>
+    <div class="row-head">
+        <h1 class="page-title"><?= $archived ? 'Archived products' : 'Products' ?> (<?= count($products) ?>)</h1>
+        <a href="?new" class="primary-btn"><?= icon('Plus',18) ?> Add product</a>
+    </div>
+    <form class="shop-tools" method="get">
+        <?php if ($archived): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
+        <input type="search" name="search" aria-label="Search products" placeholder="ID, brand, model or description" value="<?= e($search) ?>">
+        <label><input type="checkbox" name="low" <?= isset($_GET['low']) ? 'checked' : '' ?>> Low stock</label>
+        <button class="primary-btn">Search</button><a href="products.php">Clear</a>
+        <a href="<?= $archived ? 'products.php' : '?archive=1' ?>"><?= $archived ? 'Current products' : 'Archived products' ?></a>
+    </form>
+    <?php if (!$products): ?><p>No products found.</p><?php endif; ?>
+    <?php foreach ($products as $p): ?>
+        <div class="stock-row">
+            <span>#<?= $p['id'] ?></span>
+            <div class="thumbs">
+                <?php foreach ([$p['url'], ...($gallery[$p['id']] ?? [])] as $url): ?>
+                    <a href="<?= e(previewPath($url)) ?>" target="_blank" rel="noopener"><img loading="lazy" alt="<?= e($p['title']) ?>" src="<?= e(previewPath($url)) ?>"></a>
+                <?php endforeach; ?>
             </div>
-        `);
-
-        $imageUploadGrid.append($imageCard);
-        updateRemoveButtons();
-    });
-
-    $imageUploadGrid.on('click', '.remove-image-btn', function() {
-        $(this).closest('.image-upload-card').remove();
-        updateRemoveButtons();
-    });
-
-    $('#delete-selected-images').on('click', function() {
-        var deleteIds = [];
-        $imageUploadGrid.find('.delete-image-checkbox:checked').each(function() {
-            var $card = $(this).closest('.image-upload-card');
-            var imageId = $card.find('input[name="existing_image_ids[]"]').val();
-            if (imageId) {
-                deleteIds.push(imageId);
-            }
-            $card.remove();
-        });
-        $('#delete_image_ids').val(deleteIds.join(','));
-        updateRemoveButtons();
-    });
-
-    function updateRemoveButtons() {
-        var $cards = $imageUploadGrid.find('.image-upload-card');
-        var $removeButtons = $imageUploadGrid.find('.remove-image-btn');
-
-        $removeButtons.each(function() {
-            $(this).css('display', $cards.length > 1 ? 'inline-block' : 'none');
-        });
-    }
-
-    updateRemoveButtons();
-});
-</script>
-
+            <div><strong><?= e($p['title']) ?></strong><p><?= e($p['brand']) ?> &middot; <?= e($p['storage']) ?></p></div>
+            <span><?= formatPrice(getNowPrice($p)) ?></span>
+            <span class="<?= $p['stock'] < 5 ? 'low' : '' ?>"><?= $p['stock'] < 5 ? icon('CircleAlert',16) : '' ?> Stock: <?= $p['stock'] ?></span>
+            <form method="post" class="user-actions">
+                <?= csrfField() ?>
+                <input type="hidden" name="product_id" value="<?= $p['id'] ?>">
+                <a href="?edit=<?= $p['id'] ?>"><?= icon('Pencil',15) ?> Edit</a>
+                <button class="text-btn" name="form_action" value="<?= $archived ? 'restore' : 'archive' ?>" data-confirm="<?= $archived ? 'Restore' : 'Archive' ?> this product?"><?= $archived ? 'Restore' : 'Archive' ?></button>
+            </form>
+        </div>
+    <?php endforeach; ?>
+    <?php endif; ?>
+</main>
 <?php include '../includes/footer.php'; ?>

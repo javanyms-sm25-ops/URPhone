@@ -1,12 +1,13 @@
 <?php
 // Database connection settings for the URPhone system.
-$host = 'localhost';
-$dbname = 'urphone';
-$username = 'root';
-$password = '';
+$host = getenv('URPHONE_DB_HOST') ?: '127.0.0.1';
+$port = (int) (getenv('URPHONE_DB_PORT') ?: 3306);
+$dbname = getenv('URPHONE_DB_NAME') ?: 'urphone';
+$username = getenv('URPHONE_DB_USER') ?: 'root';
+$password = (string) getenv('URPHONE_DB_PASSWORD');
 $charset = 'utf8mb4';
 
-$dsn = "mysql:host=$host;dbname=$dbname;charset=$charset";
+$dsn = "mysql:host=$host;port=$port;dbname=$dbname;charset=$charset";
 
 $options = [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,

@@ -19,12 +19,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = $statement->fetch();
 
         if ($user && password_verify($password, $user['password_hash'])) {
-            if ((int) $user['is_active'] === 0) {
+            if (!$user['is_active'] || $user['archived_at']) {
                 $error = 'Your account has been blocked. Please contact support for assistance.';
             } else {
-                $_SESSION['user_id'] = $user['id'];
-                $_SESSION['user_name'] = $user['full_name'];
-                $_SESSION['role'] = $user['role'];
+                loginUserById($pdo, $user['id']);
 
                 if (!empty($_POST['remember'])) {
                     setRememberMeToken($pdo, $user['id']);
@@ -32,7 +30,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     clearRememberMeToken($pdo, $user['id']);
                 }
 
-                redirect('index.php');
+                $next = $_SESSION['next'] ?? '';
+                unset($_SESSION['next']);
+                redirect(in_array($next, ['checkout.php','wishlist.php','order_history.php'], true) ? $next : 'index.php');
             }
         } else {
             $error = 'Invalid email or password.';
@@ -43,11 +43,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $pageTitle = 'Sign in | URPhone';
 $bodyClass = 'auth-page';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'index.php#catalog', 'label' => 'Products'],
-    ['href' => 'register.php', 'label' => 'Create account'],
-];
 
 include 'includes/header.php';
 ?>
@@ -65,6 +60,7 @@ include 'includes/header.php';
         <?php endif; ?>
 
         <form method="post" class="form-stack" autocomplete="off">
+            <?= csrfField() ?>
             <div class="form-field">
                 <label for="email">Email address</label>
                 <input id="email" type="email" name="email" placeholder="you@example.com" value="<?php echo e($email); ?>" autocomplete="username">
@@ -74,7 +70,7 @@ include 'includes/header.php';
             <label for="passwordField">Password</label>
 
             <div class="password-wrap">
-                <input type="password" id="passwordField" name="password" required autocomplete="new-password">
+                <input type="password" id="passwordField" name="password" required autocomplete="current-password">
             </div>
         </div>
 

@@ -5,9 +5,8 @@ if (!isset($_SESSION['cart'])) {
     $_SESSION['cart'] = [];
 }
 
-if (isset($_GET['action']) && $_GET['action'] === 'remove') {
-    $productId = (int) ($_GET['id'] ?? 0);
-    updateCartItem($productId, 0);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['remove'])) {
+    updateCartItem((int) $_POST['remove'], 0);
     setFlashMessage('success', 'Product removed from cart.');
     redirect('cart.php');
 }
@@ -15,13 +14,13 @@ if (isset($_GET['action']) && $_GET['action'] === 'remove') {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $productId = (int) ($_POST['product_id'] ?? 0);
-    $quantity = (int) ($_POST['quantity'] ?? 1);
+    $quantity = filter_var($_POST['quantity'] ?? 1, FILTER_VALIDATE_INT);
 
     if ($action === 'add') {
         $product = findCatalogProductById($pdo, $productId);
 
-        if (!$product) {
-            setFlashMessage('error', 'Product not found.');
+        if (!$product || $quantity < 1) {
+            setFlashMessage('error', 'Choose a valid product and positive quantity.');
             redirect('cart.php');
         }
 
@@ -49,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         foreach ($_POST['quantities'] as $id => $qty) {
             $id = (int) $id;
+            if (!isset($_SESSION['cart'][$id])) {
+                continue;
+            }
             $qty = (int) $qty;
 
             if ($qty < 1) {
@@ -84,10 +86,6 @@ $flashMessage = getFlashMessage();
 $pageTitle = 'Cart | URPhone';
 $bodyClass = 'catalog-body';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'index.php#catalog', 'label' => 'Products'],
-];
 
 include 'includes/header.php';
 ?>
@@ -113,6 +111,7 @@ include 'includes/header.php';
             </div>
         <?php else: ?>
             <form method="post" id="cart-form">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="update">
 
                 <div class="cart-list">
@@ -140,15 +139,16 @@ include 'includes/header.php';
 
                             <div class="cart-item-price">
                                 <strong><?php echo formatPrice($item['subtotal']); ?></strong>
-                                <a href="cart.php?action=remove&id=<?php echo (int) $item['product']['id']; ?>" class="text-btn">Remove</a>
+                                <button type="submit" class="text-btn" name="remove" value="<?php echo (int) $item['product']['id']; ?>" formnovalidate>Remove</button>
                             </div>
                         </div>
                     <?php endforeach; ?>
                 </div>
 
                 <div class="summary-box">
-                    <p><span>Grand total</span> <strong><?php echo formatPrice($cartData['grand_total']); ?></strong></p>
+                    <p><span>Subtotal</span> <strong><?php echo formatPrice($cartData['grand_total']); ?></strong></p>
                     <div class="checkout">
+                        <button type="submit" class="text-btn">Update cart</button>
                         <a href="checkout.php" class="primary-btn inline-btn action-button">Go to checkout</a>
                     </div>
                 </div>

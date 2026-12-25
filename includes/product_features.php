@@ -132,81 +132,35 @@ function getProductAverageRating($pdo, $productId)
     }
 }
 
-function ensureProductReviewsHasOrderColumn($pdo)
+function addProductReview(PDO $pdo, int $productId, int $userId, int $rating, ?string $title, string $reviewText, int $orderId): bool
 {
+    if ($rating < 1 || $rating > 5 || mb_strlen($title ?? '') > 100 || mb_strlen($reviewText) > 5000) {
+        return false;
+    }
+    $pdo->beginTransaction();
     try {
-        $columnStmt = $pdo->query("SHOW COLUMNS FROM product_reviews LIKE 'order_id'");
-        if ($columnStmt->rowCount() === 0) {
-            $pdo->exec("ALTER TABLE product_reviews ADD COLUMN order_id INT NULL AFTER user_id");
+        // Lock the order even on older databases without a unique review index.
+        $eligible = $pdo->prepare('SELECT status FROM orders WHERE id = ? AND user_id = ?
+            AND EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND product_id = ?) FOR UPDATE');
+        $eligible->execute([$orderId, $userId, $productId]);
+        $order = $eligible->fetch();
+        if (!$order || !isPaid($order)) {
+            $pdo->rollBack();
+            return false;
         }
+        $existing = getUserReviewForProductOrder($pdo, $productId, $userId, $orderId);
+        if ($existing) {
+            $pdo->prepare('UPDATE product_reviews SET rating = ?, title = ?, content = ?, is_verified_purchase = 1 WHERE id = ?')
+                ->execute([$rating, $title, $reviewText, $existing['id']]);
+        } else {
+            $pdo->prepare('INSERT INTO product_reviews (product_id,user_id,order_id,rating,title,content,is_verified_purchase)
+                VALUES (?,?,?,?,?,?,1)')->execute([$productId, $userId, $orderId, $rating, $title, $reviewText]);
+        }
+        $pdo->commit();
         return true;
-    } catch (Exception $e) {
-        return false;
-    }
-}
-
-function addProductReview($pdo, $productId, $userId, $rating, $title = null, $reviewText = null, $orderId = null)
-{
-    if (!$pdo || !$productId || !$userId || $rating < 1 || $rating > 5) {
-        return false;
-    }
-
-    try {
-        $useOrder = false;
-        if ($orderId !== null && ensureProductReviewsHasOrderColumn($pdo)) {
-            $useOrder = true;
-        }
-
-        if ($useOrder) {
-            $checkStmt = $pdo->prepare('
-                SELECT id FROM product_reviews
-                WHERE product_id = ? AND user_id = ? AND order_id = ?
-                LIMIT 1
-            ');
-            $checkStmt->execute([$productId, $userId, $orderId]);
-        } else {
-            $checkStmt = $pdo->prepare('
-                SELECT id FROM product_reviews
-                WHERE product_id = ? AND user_id = ?
-                LIMIT 1
-            ');
-            $checkStmt->execute([$productId, $userId]);
-        }
-
-        if ($checkStmt->fetch()) {
-            $statement = $useOrder
-                ? $pdo->prepare('
-                    UPDATE product_reviews
-                    SET rating = ?, title = ?, content = ?, updated_at = NOW()
-                    WHERE product_id = ? AND user_id = ? AND order_id = ?
-                ')
-                : $pdo->prepare('
-                    UPDATE product_reviews
-                    SET rating = ?, title = ?, content = ?, updated_at = NOW()
-                    WHERE product_id = ? AND user_id = ?
-                ');
-
-            return $statement->execute($useOrder
-                ? [$rating, $title, $reviewText, $productId, $userId, $orderId]
-                : [$rating, $title, $reviewText, $productId, $userId]
-            );
-        } else {
-            $statement = $useOrder
-                ? $pdo->prepare('
-                    INSERT INTO product_reviews (product_id, user_id, order_id, rating, title, content)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ')
-                : $pdo->prepare('
-                    INSERT INTO product_reviews (product_id, user_id, rating, title, content)
-                    VALUES (?, ?, ?, ?, ?)
-                ');
-
-            return $statement->execute($useOrder
-                ? [$productId, $userId, $orderId, $rating, $title, $reviewText]
-                : [$productId, $userId, $rating, $title, $reviewText]
-            );
-        }
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        error_log($e->getMessage());
         return false;
     }
 }
@@ -237,11 +191,6 @@ function getUserReviewForProductOrder($pdo, $productId, $userId, $orderId)
     }
 
     try {
-        $columnStmt = $pdo->query("SHOW COLUMNS FROM product_reviews LIKE 'order_id'");
-        if ($columnStmt->rowCount() === 0) {
-            return null;
-        }
-
         $statement = $pdo->prepare('
             SELECT * FROM product_reviews
             WHERE product_id = ? AND user_id = ? AND order_id = ?
@@ -265,7 +214,7 @@ function hasPurchasedProduct($pdo, $userId, $productId)
             SELECT 1
             FROM orders o
             JOIN order_items i ON o.id = i.order_id
-            WHERE o.user_id = ? AND i.product_id = ?
+            WHERE o.user_id = ? AND i.product_id = ? AND o.status IN (' . PAID_STATUSES_SQL . ')
             LIMIT 1
         ');
         $statement->execute([$userId, $productId]);

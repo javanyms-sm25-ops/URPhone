@@ -7,11 +7,6 @@ require_admin();
 $pageTitle = 'User Management | URPhone';
 $bodyClass = 'catalog-body';
 $basePath = '../';
-$navLinks = [
-    ['href' => '../index.php', 'label' => 'Home'],
-    ['href' => 'index.php', 'label' => 'Dashboard'],
-    ['href' => 'products.php', 'label' => 'Products'],
-];
 
 $message = '';
 $messageType = 'info';
@@ -23,7 +18,7 @@ $newRole = 'user';
 $availableRoles = ['user'];
 
 if (isSuperAdmin()) {
-    $availableRoles = ['user', 'admin', 'superadmin'];
+    $availableRoles = ['user', 'admin'];
 }
 
 if (!$pdo) {
@@ -39,13 +34,12 @@ if (!$pdo) {
             $newRole = $_POST['role'] ?? 'user';
 
             if (!in_array($newRole, $availableRoles, true)) {
-                $newRole = 'user';
-            }
-
-            if ($newFullName === '' || $newEmail === '' || empty($_POST['password'])) {
+                $message = 'You cannot assign that role.';
+                $messageType = 'error';
+            } elseif ($newFullName === '' || $newEmail === '' || empty($_POST['password'])) {
                 $message = 'Full name, email, and password are required to create a new user.';
                 $messageType = 'error';
-            } elseif (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
+            } elseif (mb_strlen($newFullName) > 100 || strlen($newEmail) > 100 || !filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
                 $message = 'Please enter a valid email address.';
                 $messageType = 'error';
             } elseif (!isValidPassword($_POST['password'])) {
@@ -74,101 +68,48 @@ if (!$pdo) {
                     $messageType = 'error';
                 }
             }
-        } elseif ($action === 'update_role' && isset($_POST['user_id'])) {
-            $userId = (int)$_POST['user_id'];
-            $role = $_POST['role'] ?? 'user';
-
-            if (!isSuperAdmin()) {
-                $message = 'Only superadmin can change user roles.';
-                $messageType = 'error';
-            } elseif ($userId === $_SESSION['user_id']) {
-                $message = 'You cannot change your own role.';
-                $messageType = 'error';
-            } elseif (!in_array($role, ['user', 'admin', 'superadmin'], true)) {
-                $message = 'Invalid role selected.';
-                $messageType = 'error';
-            } else {
-                try {
-                    $stmt = $pdo->prepare('UPDATE users SET role = ? WHERE id = ?');
-                    $stmt->execute([$role, $userId]);
-                    $message = 'User role updated successfully.';
-                    $messageType = 'success';
-                } catch (PDOException $e) {
-                    $message = 'Failed to update user role.';
-                    $messageType = 'error';
-                }
-            }
         } elseif (isset($_POST['user_id'])) {
-            $action = $_POST['action'];
-            $userId = (int)$_POST['user_id'];
-            $stmt = $pdo->prepare('SELECT role FROM users WHERE id = ? LIMIT 1');
-            $stmt->execute([$userId]);
-            $targetUser = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$targetUser) {
-                $message = 'User not found.';
-                $messageType = 'error';
-            } elseif ($userId === $_SESSION['user_id'] && ($action === 'block' || $action === 'delete')) {
-                $message = 'You cannot perform this action on your own account.';
-                $messageType = 'error';
-            } elseif ($targetUser['role'] !== 'user' && !isSuperAdmin()) {
-                $message = 'Only superadmin can manage admin or superadmin accounts.';
-                $messageType = 'error';
-            } else {
-                if ($action === 'block' || $action === 'unblock') {
-                    $isActive = ($action === 'unblock') ? 1 : 0;
-                    try {
-                        $stmt = $pdo->prepare('UPDATE users SET is_active = ? WHERE id = ?');
-                        $stmt->execute([$isActive, $userId]);
-                        $message = 'User ' . ($action === 'block' ? 'blocked' : 'unblocked') . ' successfully.';
-                        $messageType = 'success';
-                    } catch (PDOException $e) {
-                        $message = 'Failed to update user status.';
-                        $messageType = 'error';
-                    }
-                } elseif ($action === 'delete') {
-                    try {
-                        // Start transaction for safe deletion
-                        $pdo->beginTransaction();
-
-                        // Delete user's orders and order items (cascade)
-                        $stmt = $pdo->prepare('SELECT id FROM orders WHERE user_id = ?');
-                        $stmt->execute([$userId]);
-                        $orders = $stmt->fetchAll();
-
-                        foreach ($orders as $order) {
-                            $pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$order['id']]);
-                        }
-                        $pdo->prepare('DELETE FROM orders WHERE user_id = ?')->execute([$userId]);
-
-                        // Delete user's favorites
-                        $pdo->prepare('DELETE FROM user_favorites WHERE user_id = ?')->execute([$userId]);
-
-                        // Delete the user
-                        $stmt = $pdo->prepare('DELETE FROM users WHERE id = ?');
-                        $stmt->execute([$userId]);
-
-                        $pdo->commit();
-                        $message = 'User account deleted successfully. All associated data has been removed.';
-                        $messageType = 'success';
-                    } catch (PDOException $e) {
-                        $pdo->rollback();
-                        $message = 'Failed to delete user account.';
-                        $messageType = 'error';
-                    }
+            $id = (int) $_POST['user_id'];
+            $role = $_POST['role'] ?? '';
+            $changes = [
+                'block' => 'is_active = 0',
+                'unblock' => 'is_active = 1',
+                'archive' => 'archived_at = NOW(), is_active = 0',
+                'restore' => 'archived_at = NULL, is_active = 1',
+            ];
+            $args = [];
+            if (isSuperAdmin() && $action === 'update_role' && in_array($role, ['user','admin'], true)) {
+                $changes['update_role'] = 'role = ?';
+                $args[] = $role;
+            }
+            $messageType = 'error';
+            $message = 'That account change is not allowed.';
+            if (isset($changes[$action]) && $id !== (int) $_SESSION['user_id']) {
+                $allowed = isSuperAdmin() ? "role IN ('user','admin')" : "role = 'user'";
+                $archiveFilter = $action === 'restore' ? 'IS NOT NULL' : 'IS NULL';
+                $stmt = $pdo->prepare("UPDATE users SET {$changes[$action]}, session_version = session_version + 1,
+                    reset_hash = NULL, remember_token = NULL WHERE id = ? AND $allowed AND archived_at $archiveFilter");
+                $stmt->execute([...$args, $id]);
+                if ($stmt->rowCount()) {
+                    $messageType = 'success';
+                    $message = 'Account updated.';
                 }
             }
+        }
+        if ($messageType === 'success') {
+            setFlashMessage('success', $message);
+            redirect('users.php?' . http_build_query($_GET));
         }
     }
 
     // Fetch users with optional search
     try {
-        $query = 'SELECT id, full_name, email, role, is_active, created_at FROM users';
+        $query = 'SELECT id, full_name, email, role, is_active, archived_at, created_at FROM users';
         $params = [];
 
         if ($search !== '') {
-            $query .= ' WHERE full_name LIKE ? OR email LIKE ?';
-            $params = ["%$search%", "%$search%"];
+            $query .= ' WHERE full_name LIKE ? OR email LIKE ? OR id LIKE ? OR role LIKE ?';
+            $params = array_fill(0, 4, "%$search%");
         }
 
         $query .= ' ORDER BY id ASC';
@@ -192,9 +133,10 @@ include '../includes/header.php';
             <div class="auth-feedback <?php echo e($messageType); ?>"><?php echo e($message); ?></div>
         <?php endif; ?>
 
-        <section class="panel-card user-create-card">
-            <h2 class="section-title">Create new user</h2>
+        <details class="user-create-card" <?= $message ? 'open' : '' ?>>
+            <summary>Create new user</summary>
             <form method="post" class="admin-form">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="create">
                 <div class="form-row">
                     <label for="full_name">Full name</label>
@@ -218,11 +160,11 @@ include '../includes/header.php';
                 </div>
                 <button type="submit" class="primary-btn action-button">Create user</button>
             </form>
-        </section>
+        </details>
 
         <form method="get" class="search-form">
             <div class="search-controls">
-                <input type="text" class="search-input" name="search" placeholder="Search by name or email" value="<?php echo e($search); ?>">
+                <input type="text" class="search-input" name="search" placeholder="Search by ID, name, email or role" value="<?php echo e($search); ?>">
                 <div class="search-actions">
                     <button type="submit" class="action-button search-button">Search</button>
                     <?php if ($search !== ''): ?>
@@ -253,15 +195,16 @@ include '../includes/header.php';
                                 <td><?php echo e($user['full_name']); ?></td>
                                 <td><?php echo e($user['email']); ?></td>
                                 <td>
-                                    <?php if (isSuperAdmin() && $user['id'] !== $_SESSION['user_id']): ?>
+                                    <?php if (isSuperAdmin() && !$user['archived_at'] && $user['role'] !== 'superadmin' && $user['id'] !== $_SESSION['user_id']): ?>
                                         <form method="post" class="role-update-form">
+                                            <?= csrfField() ?>
                                             <input type="hidden" name="user_id" value="<?php echo e($user['id']); ?>">
                                             <select name="role">
                                                 <option value="user" <?php echo $user['role'] === 'user' ? 'selected' : ''; ?>>User</option>
                                                 <option value="admin" <?php echo $user['role'] === 'admin' ? 'selected' : ''; ?>>Admin</option>
-                                                <option value="superadmin" <?php echo $user['role'] === 'superadmin' ? 'selected' : ''; ?>>Superadmin</option>
+
                                             </select>
-                                            <button type="submit" name="action" value="update_role" class="btn btn-sm btn-secondary">Update</button>
+                                            <button type="submit" name="action" value="update_role" class="action-btn">Update</button>
                                         </form>
                                     <?php else: ?>
                                         <?php echo e(ucfirst($user['role'])); ?>
@@ -269,26 +212,24 @@ include '../includes/header.php';
                                 </td>
                                 <td>
                                     <span class="status-badge <?php echo $user['is_active'] ? 'status-active' : 'status-inactive'; ?>">
-                                        <?php echo $user['is_active'] ? 'Active' : 'Blocked'; ?>
+                                        <?php echo $user['archived_at'] ? 'Archived' : ($user['is_active'] ? 'Active' : 'Blocked'); ?>
                                     </span>
                                 </td>
                                 <td><?php echo e(date('M j, Y', strtotime($user['created_at']))); ?></td>
                                 <td>
-                                    <?php if ($user['id'] !== $_SESSION['user_id']): // Don't allow self-actions ?>
-                                        <form method="post" style="display: inline;">
-                                            <input type="hidden" name="user_id" value="<?php echo e($user['id']); ?>">
-                                            <?php if ($user['is_active']): ?>
-                                                <button type="submit" name="action" value="block" class="btn btn-sm btn-danger block-user-btn"
-                                                        >Block</button>
+                                    <?php if ($user['id'] != $_SESSION['user_id'] && $user['role'] !== 'superadmin' && ($user['role'] === 'user' || isSuperAdmin())): ?>
+                                        <form method="post" class="user-actions">
+                                            <?= csrfField() ?>
+                                            <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
+                                            <?php if ($user['archived_at']): ?>
+                                                <button name="action" value="restore" data-confirm="Restore and activate account?" class="text-btn">Restore</button>
                                             <?php else: ?>
-                                                <button type="submit" name="action" value="unblock" class="btn btn-sm btn-success unblock-user-btn"
-                                                        >Unblock</button>
+                                                <button name="action" value="<?= $user['is_active'] ? 'block' : 'unblock' ?>" data-confirm="Change account access?" class="text-btn"><?= $user['is_active'] ? 'Block' : 'Unblock' ?></button>
+                                                <button name="action" value="archive" data-confirm="Archive account?" class="text-btn">Archive</button>
                                             <?php endif; ?>
-                                            <button type="submit" name="action" value="delete" class="btn btn-sm btn-danger delete-user-btn"
-                                                    >Delete</button>
                                         </form>
                                     <?php else: ?>
-                                        <em>Current user</em>
+                                        <?= $user['id'] == $_SESSION['user_id'] ? 'Current user' : 'Protected' ?>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -301,5 +242,4 @@ include '../includes/header.php';
         <?php endif; ?>
     </section>
 </main>
-
 <?php include '../includes/footer.php'; ?>

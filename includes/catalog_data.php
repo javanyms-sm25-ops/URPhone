@@ -534,91 +534,32 @@ function getFallbackProducts()
     return $products;
 }
 
-function getCatalogProducts($pdo)
+function getCatalogProducts(PDO $pdo, ?int $id = null): array
 {
-    if ($pdo) {
-        try {
-            $sql = 'SELECT * FROM products ORDER BY brand, title';
-            $statement = $pdo->query($sql);
-            $products = $statement->fetchAll(PDO::FETCH_ASSOC);
-
-            if ($products) {
-                foreach ($products as $index => $product) {
-                    $products[$index] = mergeProductDetails($product);
-
-                    $images = getProductImages($pdo, $product['id']);
-                    if (!empty($images)) {
-                        $products[$index]['images'] = $images;
-                        // Keep products.url as the main image, product_images are additional images
-                        $products[$index]['images'] = array_merge([[
-                            'url' => $product['url'],
-                            'is_primary' => 1,
-                        ]], $images);
-                    } else {
-                        $products[$index]['images'] = [[
-                            'url' => $product['url'],
-                            'is_primary' => 1,
-                        ]];
-                    }
-
-                    $products[$index]['average_rating'] = getProductAverageRating($pdo, $product['id']);
-                    $products[$index]['review_count'] = count(getProductReviews($pdo, $product['id']));
-                }
-
-                return $products;
-            }
-        } catch (Exception $e) {
-            // use fallback data
-        }
-    }
-
-    return getFallbackProducts();
+    $sql = "SELECT p.*, COALESCE(r.review_count,0) review_count, COALESCE(r.rating,0) average_rating,
+            COALESCE(s.units,0) sold FROM products p
+        LEFT JOIN (SELECT product_id, COUNT(*) review_count, ROUND(AVG(rating),1) rating
+            FROM product_reviews WHERE is_approved = 1 GROUP BY product_id) r ON r.product_id = p.id
+        LEFT JOIN (SELECT i.product_id, SUM(i.quantity) units FROM order_items i JOIN orders o ON o.id = i.order_id
+            WHERE o.status IN (" . PAID_STATUSES_SQL . ") GROUP BY i.product_id) s ON s.product_id = p.id
+        WHERE p.archived_at IS NULL";
+    $stmt = $pdo->prepare($sql . ($id === null ? ' ORDER BY brand, title' : ' AND p.id = ?'));
+    $stmt->execute($id === null ? [] : [$id]);
+    return array_map('mergeProductDetails', $stmt->fetchAll());
 }
 
-function findCatalogProductById($pdo, $productId)
+function findCatalogProductById(PDO $pdo, int $productId): ?array
 {
-    $productId = (int)$productId;
-
-    if ($pdo) {
-        try {
-            $statement = $pdo->prepare('SELECT * FROM products WHERE id = ? LIMIT 1');
-            $statement->execute([$productId]);
-            $product = $statement->fetch(PDO::FETCH_ASSOC);
-
-            if ($product) {
-                $product = mergeProductDetails($product);
-
-                $images = getProductImages($pdo, $productId);
-                if (!empty($images)) {
-                    $product['images'] = $images;
-                    // Keep products.url as the main image, product_images are additional images
-                    $product['images'] = array_merge([[
-                        'url' => $product['url'],
-                        'is_primary' => 1,
-                    ]], $images);
-                } else {
-                    $product['images'] = [[
-                        'url' => $product['url'] ?? '',
-                        'is_primary' => 1,
-                    ]];
-                }
-
-                $product['reviews'] = getProductReviews($pdo, $productId);
-                $product['average_rating'] = getProductAverageRating($pdo, $productId);
-                $product['review_count'] = count($product['reviews']);
-
-                return $product;
-            }
-        } catch (Exception $e) {
-            // use fallback data
+    $product = getCatalogProducts($pdo, $productId)[0] ?? null;
+    if (!$product) {
+        return null;
+    }
+    $product['images'] = [['url' => $product['url'], 'is_primary' => 1]];
+    foreach (getProductImages($pdo, $productId) as $image) {
+        if ($image['url'] !== $product['url']) {
+            $product['images'][] = $image;
         }
     }
-
-    foreach (getFallbackProducts() as $product) {
-        if ((int)$product['id'] === $productId) {
-            return $product;
-        }
-    }
-
-    return null;
+    $product['reviews'] = getProductReviews($pdo, $productId, null, !isAdmin());
+    return $product;
 }

@@ -1,0 +1,7 @@
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(?:\.git|includes|sql|tools|tests)(?:/|$) - [F,NC]
+    RewriteRule ^(?:README\..*|router\.php|setup_db\.php)$ - [F,NC]
+    RewriteRule ^assets/uploads/.*\.(?:php\d*|phtml|phar)(?:/|$) - [F,NC]
+</IfModule>

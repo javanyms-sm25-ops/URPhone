@@ -1,132 +1,65 @@
-$(document).ready(function () {
-    var $userMenu = $('.user-menu');
-    var $userTrigger = $('.user-trigger');
+'use strict';
 
-    function openMenu() {
-        $userMenu.addClass('open');
-        $userTrigger.attr('aria-expanded', 'true');
-    }
-
-    function closeMenu() {
-        $userMenu.removeClass('open');
-        $userTrigger.attr('aria-expanded', 'false');
-    }
-
-    $userMenu.hover(
-        function () {
-            openMenu();
-        },
-        function () {
-            closeMenu();
-        }
-    );
-
-    $userTrigger.on('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if ($userMenu.hasClass('open')) {
-            closeMenu();
-        } else {
-            openMenu();
-        }
+document.querySelector('.print-invoice-btn')?.addEventListener('click', () => window.print());
+document.addEventListener('submit', event => {
+    const prompt = event.submitter?.dataset.confirm;
+    if (prompt && !window.confirm(prompt)) event.preventDefault();
+});
+document.querySelectorAll('.cart-qty-input').forEach(input => {
+    input.addEventListener('change', () => {
+        if (input.checkValidity()) input.form.requestSubmit();
     });
-
-    $(document).on('click', function (e) {
-        if ($(e.target).closest('.user-menu').length === 0) {
-            closeMenu();
-        }
-    });
-
-    $('.print-invoice-btn').on('click', function () {
-        window.print();
-    });
-
-    $('.cart-qty-input').on('change', function () {
-        $('#cart-form').submit();
-    });
-
-    // Slider event handlers
-    $('.slider-prev').on('click', function () {
-        slideImage(-1);
-    });
-
-    $('.slider-next').on('click', function () {
-        slideImage(1);
-    });
-
-    $('.dot').on('click', function () {
-        var slideIndex = $(this).data('slide');
-        currentSlide(slideIndex);
-    });
-
-    // Confirm dialogs for forms
-    $('.cancel-order-form').on('submit', function (e) {
-        if (!confirm('Cancel this order?')) {
-            e.preventDefault();
-        }
-    });
-
-    $('.delete-order-form').on('submit', function (e) {
-        if (!confirm('Delete this order?')) {
-            e.preventDefault();
-        }
-    });
-
-    $('.delete-review-form').on('submit', function (e) {
-        if (!confirm('Delete this review?')) {
-            e.preventDefault();
-        }
-    });
-
-    $('.block-user-btn').on('click', function (e) {
-        if (!confirm('Are you sure you want to block this user?')) {
-            e.preventDefault();
-        }
-    });
-
-    $('.unblock-user-btn').on('click', function (e) {
-        if (!confirm('Are you sure you want to unblock this user?')) {
-            e.preventDefault();
-        }
-    });
-
-    $('.delete-user-btn').on('click', function (e) {
-        if (!confirm('Delete this user account? This action cannot be undone. All user data, orders, and favorites will be permanently deleted.')) {
-            e.preventDefault();
-        }
-    });
-
-    if (document.getElementsByClassName("slider-image").length > 0) {
-        showSlides(slideIndex);
-    }
 });
 
-// Product Image Slider
-let slideIndex = 0;
-
-function slideImage(n) {
-    showSlides(slideIndex += n);
+const slides = document.querySelectorAll('.slider-image');
+const dots = document.querySelectorAll('.slider-dots .dot');
+if (slides.length > 1) {
+    let active = 0;
+    const showSlide = index => {
+        active = (index + slides.length) % slides.length;
+        document.querySelector('#slider-track').style.transform = 'translateX(-' + active * 100 + '%)';
+        dots.forEach((dot, i) => dot.classList.toggle('active', i === active));
+    };
+    document.querySelector('.slider-prev').addEventListener('click', () => showSlide(active - 1));
+    document.querySelector('.slider-next').addEventListener('click', () => showSlide(active + 1));
+    dots.forEach((dot, index) => dot.addEventListener('click', () => showSlide(index)));
+} else {
+    document.querySelectorAll('.slider-arrow').forEach(button => button.remove());
 }
 
-function currentSlide(n) {
-    showSlides(slideIndex = n);
-}
+document.querySelector('#add-image-btn')?.addEventListener('click', () => {
+    const slots = document.querySelector('#photo-slots');
+    const newSlot = slots.firstElementChild.cloneNode(true);
+    newSlot.querySelector('img')?.remove();
+    newSlot.querySelectorAll('input').forEach(input => {
+        input.name = input.name.replace(/\[\d+\]/, '[' + slots.children.length + ']');
+        input.value = '';
+        input.checked = false;
+    });
+    slots.append(newSlot);
+    newSlot.querySelector('input').focus();
+});
 
-function showSlides(n) {
-    let slides = document.getElementsByClassName("slider-image");
-    let dots = document.getElementsByClassName("dot");
-    let track = document.getElementById("slider-track");
-    if (slides.length === 0 || !track) {
-        return;
-    }
-    if (n >= slides.length) { slideIndex = 0; }
-    if (n < 0) { slideIndex = slides.length - 1; }
-    track.style.transform = "translateX(-" + (slideIndex * 100) + "%)";
-    for (let i = 0; i < dots.length; i++) {
-        dots[i].classList.remove("active");
-    }
-    if (dots.length > 0) {
-        dots[slideIndex].classList.add("active");
-    }
+function renderReports() {
+    document.querySelectorAll('canvas[data-chart]').forEach(canvas => {
+        const section = canvas.closest('section');
+        const rows = [...section.querySelectorAll('.report-bar')];
+        canvas.parentElement.hidden = false;
+        new Chart(canvas, {
+            type: canvas.dataset.chart,
+            data: {
+                labels: rows.map(row => row.dataset.label),
+                datasets: [{
+                    label: section.querySelector('h2').textContent,
+                    data: rows.map(row => Number(row.dataset.value)),
+                    backgroundColor: ['#ed4d2d','#269487','#edab35','#5275ba','#be6899','#798349'],
+                    borderColor: canvas.dataset.chart === 'line' ? '#ed4d2d' : '#fff'
+                }]
+            },
+            options: { maintainAspectRatio: false, plugins: { legend: {display: canvas.dataset.chart === 'pie'} } }
+        });
+        section.querySelector('details').open = false;
+    });
 }
+if (window.Chart) renderReports();
+else document.querySelector('#chart-lib')?.addEventListener('load', renderReports);

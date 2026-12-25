@@ -3,41 +3,11 @@ require_once 'includes/app.php';
 
 $productId = (int) ($_GET['id'] ?? 0);
 
-// Handle review deletion by admin
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_review') {
-    if (!isAdmin()) {
-        setFlashMessage('error', 'Only admin can delete reviews.');
-        redirect('product_details.php?id=' . $productId);
-    }
-
-    $reviewId = (int) ($_POST['review_id'] ?? 0);
-    if ($reviewId <= 0) {
-        setFlashMessage('error', 'Review not found.');
-        redirect('product_details.php?id=' . $productId);
-    }
-
-    try {
-        $checkStmt = $pdo->prepare('SELECT rating FROM product_reviews WHERE id = ? AND product_id = ? LIMIT 1');
-        $checkStmt->execute([$reviewId, $productId]);
-        $review = $checkStmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$review) {
-            setFlashMessage('error', 'Review not found.');
-        } else {
-            $deleteStmt = $pdo->prepare('DELETE FROM product_reviews WHERE id = ?');
-            if ($deleteStmt->execute([$reviewId])) {
-                setFlashMessage('success', 'Review deleted successfully.');
-            } else {
-                setFlashMessage('error', 'Failed to delete review. Please try again.');
-            }
-        }
-    } catch (Exception $e) {
-        setFlashMessage('error', 'Failed to delete review.');
-    }
-
-    redirect('product_details.php?id=' . $productId);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin() && isset($_POST['review_id'])) {
+    $pdo->prepare('UPDATE product_reviews SET is_approved = ? WHERE id = ? AND product_id = ?')
+        ->execute([($_POST['action'] ?? '') === 'restore' ? 1 : 0, (int) $_POST['review_id'], $productId]);
+    redirect('product_details.php?id=' . $productId . '#reviews');
 }
-
 if ($productId <= 0) {
     http_response_code(400);
     $product = null;
@@ -66,21 +36,21 @@ if ($product) {
 
     $maxQuantity = max(1, (int) $product['stock']);
     $productSpecs = [
-        ['icon' => 'fa-palette', 'label' => 'Color', 'value' => $product['color']],
-        ['icon' => 'fa-database', 'label' => 'Storage', 'value' => $product['storage']],
-        ['icon' => 'fa-memory', 'label' => 'RAM', 'value' => $product['ram']],
-        ['icon' => 'fa-mobile-screen-button', 'label' => 'Display', 'value' => $product['display_size']],
-        ['icon' => 'fa-microchip', 'label' => 'Processor', 'value' => $product['processor']],
-        ['icon' => 'fa-camera', 'label' => 'Rear camera', 'value' => $product['rear_camera']],
-        ['icon' => 'fa-camera-rotate', 'label' => 'Front camera', 'value' => $product['front_camera']],
-        ['icon' => 'fa-battery-full', 'label' => 'Battery', 'value' => $product['battery']],
-        ['icon' => 'fa-gear', 'label' => 'Operating system', 'value' => $product['operating_system']],
-        ['icon' => 'fa-wifi', 'label' => 'Connectivity', 'value' => $product['connectivity']],
+        ['icon' => 'Palette', 'label' => 'Color', 'value' => $product['color']],
+        ['icon' => 'Database', 'label' => 'Storage', 'value' => $product['storage']],
+        ['icon' => 'MemoryStick', 'label' => 'RAM', 'value' => $product['ram']],
+        ['icon' => 'Smartphone', 'label' => 'Display', 'value' => $product['display_size']],
+        ['icon' => 'Cpu', 'label' => 'Processor', 'value' => $product['processor']],
+        ['icon' => 'Camera', 'label' => 'Rear camera', 'value' => $product['rear_camera']],
+        ['icon' => 'Camera', 'label' => 'Front camera', 'value' => $product['front_camera']],
+        ['icon' => 'BatteryFull', 'label' => 'Battery', 'value' => $product['battery']],
+        ['icon' => 'Settings', 'label' => 'Operating system', 'value' => $product['operating_system']],
+        ['icon' => 'Wifi', 'label' => 'Connectivity', 'value' => $product['connectivity']],
     ];
 
     // Filter out empty specs
     $productSpecs = array_filter($productSpecs, function($spec) {
-        return !empty(trim($spec['value']));
+        return !empty(trim($spec['value'] ?? ''));
     });
 
     // Check if product is in user's wishlist
@@ -96,11 +66,6 @@ if ($product) {
 $pageTitle = $product ? $product['title'] . ' | URPhone' : 'Product not found | URPhone';
 $bodyClass = 'catalog-body details-page-body';
 $basePath = '';
-$navLinks = [
-    ['href' => 'index.php', 'label' => 'Home'],
-    ['href' => 'index.php#catalog', 'label' => 'Products'],
-    ['href' => 'cart.php', 'label' => 'Cart'],
-];
 
 include 'includes/header.php';
 ?>
@@ -134,7 +99,7 @@ include 'includes/header.php';
                 }
                 ?>
                 <div class="product-image-slider">
-                    <button class="slider-arrow slider-prev">&#10094;</button>
+                    <button aria-label="Previous image" class="slider-arrow slider-prev"><?= icon('ChevronLeft') ?></button>
                     <div class="slider-container">
                         <div class="slider-track" id="slider-track">
                             <?php foreach ($productImages as $index => $image): ?>
@@ -142,13 +107,13 @@ include 'includes/header.php';
                             <?php endforeach; ?>
                         </div>
                     </div>
-                    <button class="slider-arrow slider-next">&#10095;</button>
+                    <button aria-label="Next image" class="slider-arrow slider-next"><?= icon('ChevronRight') ?></button>
                 </div>
 
                 <?php if (count($productImages) > 1): ?>
                     <div class="slider-dots">
                         <?php foreach ($productImages as $index => $image): ?>
-                            <span class="dot <?php echo $index === 0 ? 'active' : ''; ?>" data-slide="<?php echo $index; ?>"></span>
+                            <button type="button" aria-label="Show image <?= $index + 1 ?>" class="dot <?php echo $index === 0 ? 'active' : ''; ?>" data-slide="<?php echo $index; ?>"></button>
                         <?php endforeach; ?>
                     </div>
                 <?php endif; ?>
@@ -173,12 +138,13 @@ include 'includes/header.php';
                 </div>
 
                 <div class="details-highlights">
-                    <div class="highlight-item"><i class="fa-solid fa-layer-group"></i> Brand: <?php echo e($product['brand']); ?></div>
-                    <div class="highlight-item"><i class="fa-solid fa-box"></i> Stock: <?php echo (int) $product['stock']; ?> units</div>
-                    <div class="highlight-item"><i class="fa-solid fa-circle-check <?php echo (int) $product['stock'] > 0 ? 'status-in-stock' : 'status-out-of-stock'; ?>"></i> Status: <?php echo (int) $product['stock'] > 0 ? 'In stock' : 'Out of stock'; ?></div>
+                    <div class="highlight-item"><?= icon('Layers',17) ?> Brand: <?php echo e($product['brand']); ?></div>
+                    <div class="highlight-item"><?= icon('Package',17) ?> Stock: <?php echo (int) $product['stock']; ?> units</div>
+                    <div class="highlight-item"><?= icon('CircleCheck',17) ?> Status: <?php echo (int) $product['stock'] > 0 ? 'In stock' : 'Out of stock'; ?></div>
                 </div>
 
                 <form action="cart.php" method="post" class="buy-form">
+                    <?= csrfField() ?>
                     <input type="hidden" name="action" value="add">
                     <input type="hidden" name="product_id" value="<?php echo (int) $product['id']; ?>">
 
@@ -195,11 +161,12 @@ include 'includes/header.php';
                 <?php if (isLoggedIn()): ?>
                     <div class="details-actions wishlist-actions">
                         <form action="wishlist.php" method="post" style="width: 100%;">
+                            <?= csrfField() ?>
                             <input type="hidden" name="product_id" value="<?php echo (int) $product['id']; ?>">
                             <input type="hidden" name="action" value="<?php echo $isInWishlist ? 'remove' : 'add'; ?>">
                             <input type="hidden" name="redirect" value="product">
                             <button type="submit" class="secondary-btn wishlist-btn action-button">
-                                <i class="fa<?php echo $isInWishlist ? 's' : 'r'; ?> fa-heart"></i>
+                                <?= icon('Heart') ?>
                                 <?php echo $isInWishlist ? 'Remove from wishlist' : 'Add to wishlist'; ?>
                             </button>
                         </form>
@@ -207,7 +174,7 @@ include 'includes/header.php';
                 <?php else: ?>
                     <div class="details-actions wishlist-actions">
                         <a href="login.php" class="secondary-btn wishlist-btn action-button">
-                            <i class="far fa-heart"></i> Add to wishlist
+                            <?= icon('Heart') ?> Add to wishlist
                         </a>
                     </div>
                 <?php endif; ?>
@@ -223,7 +190,7 @@ include 'includes/header.php';
             <div class="specs-grid">
                 <?php foreach ($productSpecs as $spec): ?>
                     <div class="spec-card">
-                        <div class="spec-icon"><i class="fa-solid <?php echo e($spec['icon']); ?>"></i></div>
+                        <div class="spec-icon"><?= icon($spec['icon']) ?></div>
                         <div>
                             <p class="spec-label"><?php echo e($spec['label']); ?></p>
                             <p class="spec-value"><?php echo e($spec['value'] !== '' ? $spec['value'] : 'Not added yet'); ?></p>
@@ -239,7 +206,7 @@ include 'includes/header.php';
         $productReviews = $product['reviews'] ?? [];
         ?>
 
-        <section class="panel-card reviews-section">
+        <section id="reviews" class="panel-card reviews-section">
             <div class="section-header">
                 <div>
                     <p class="eyebrow">Customer reviews</p>
@@ -252,7 +219,7 @@ include 'includes/header.php';
                     <div class="rating-display">
                         <div class="stars">
                             <?php for ($i = 1; $i <= 5; $i++): ?>
-                                <i class="fa<?php echo $i <= $averageRating ? 's' : 'r'; ?> fa-star"></i>
+                                <span class="stars"><?= $i <= $averageRating ? '&#9733;' : '&#9734;' ?></span>
                             <?php endfor; ?>
                         </div>
                         <span class="rating-number"><?php echo number_format($averageRating, 1); ?></span>
@@ -274,19 +241,21 @@ include 'includes/header.php';
                                     <strong><?php echo e($review['user_name']); ?></strong>
                                     <div class="review-rating">
                                         <?php for ($i = 1; $i <= 5; $i++): ?>
-                                            <i class="fa<?php echo $i <= $review['rating'] ? 's' : 'r'; ?> fa-star"></i>
+                                            <span class="stars"><?= $i <= $review['rating'] ? '&#9733;' : '&#9734;' ?></span>
                                         <?php endfor; ?>
                                     </div>
                                 </div>
+                                <?php if ($review['is_verified_purchase']): ?><small>Verified purchase</small><?php endif; ?>
                                 <div class="review-date">
                                     <?php echo date('M j, Y', strtotime($review['created_at'])); ?>
                                 </div>
                                 <?php if (isAdmin()): ?>
                                     <div class="review-action">
-                                        <form action="product_details.php?id=<?php echo $productId; ?>" method="post" class="delete-review-form">
-                                            <input type="hidden" name="action" value="delete_review">
+                                        <form action="product_details.php?id=<?php echo $productId; ?>" method="post" class="moderate-review-form">
+                                            <?= csrfField() ?>
+                                            <input type="hidden" name="action" value="<?= $review['is_approved'] ? 'hide' : 'restore' ?>">
                                             <input type="hidden" name="review_id" value="<?php echo (int) $review['id']; ?>">
-                                            <button type="submit" class="text-btn danger-text">Delete</button>
+                                            <button type="submit" class="text-btn danger-text"><?= $review['is_approved'] ? 'Hide' : 'Restore' ?></button>
                                         </form>
                                     </div>
                                 <?php endif; ?>
@@ -354,17 +323,5 @@ include 'includes/header.php';
         <?php endif; ?>
     <?php endif; ?>
 </main>
-<script>
-function changeMainImage(thumbnail) {
-    var $mainImage = $('#main-product-image');
-    var $thumbnails = $('.thumbnail');
 
-    // Update main image
-    $mainImage.attr('src', thumbnail.src).attr('alt', thumbnail.alt);
-
-    // Update active thumbnail
-    $thumbnails.removeClass('active');
-    $(thumbnail).addClass('active');
-}
-</script>
 <?php include 'includes/footer.php'; ?>
