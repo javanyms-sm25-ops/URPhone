@@ -31,6 +31,11 @@ $paymentMethod = trim($_POST['payment_method'] ?? 'Cash on Delivery');
 $subtotal = $cartData['grand_total'];
 $shippingFee = SHIPPING_FEE_CENTS / 100;
 $grandTotal = $subtotal + $shippingFee;
+$paymentOptions = [
+    'Cash on Delivery' => ['Banknote', 'Pay when your order arrives'],
+    'Card Payment' => ['CreditCard', 'Visa or Mastercard'],
+    'Online Banking' => ['Landmark', 'Pay via FPX'],
+];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$key || $key !== ($_SESSION['checkout']['key'] ?? null)) {
@@ -69,7 +74,7 @@ $basePath = '';
 include 'includes/header.php';
 ?>
 
-<main class="page-shell container two-column-layout">
+<main class="page-shell container two-column-layout checkout-page">
     <section class="panel-card">
         <p class="eyebrow">Checkout form</p>
         <h1 class="page-title">Complete your order</h1>
@@ -102,16 +107,78 @@ include 'includes/header.php';
             </div>
 
             <div class="form-field">
-                <label for="payment_method">Payment method</label>
+                <label id="payment-label" for="payment_method">Payment method</label>
                 <select id="payment_method" name="payment_method">
-                    <option value="Cash on Delivery" <?php echo $paymentMethod === 'Cash on Delivery' ? 'selected' : ''; ?>>Cash on Delivery</option>
-                    <option value="Card Payment" <?php echo $paymentMethod === 'Card Payment' ? 'selected' : ''; ?>>Card Payment</option>
-                    <option value="Online Banking" <?php echo $paymentMethod === 'Online Banking' ? 'selected' : ''; ?>>Online Banking</option>
+                    <?php foreach (PAYMENT_METHODS as $method): ?>
+                        <option <?= $method === $paymentMethod ? 'selected' : '' ?>><?= e($method) ?></option>
+                    <?php endforeach; ?>
                 </select>
-                <small>Payment is arranged separately. No money will be taken on this page.</small>
+                <div class="payment-picker" hidden>
+                    <div class="payment-dropdown">
+                        <button type="button" id="payment-trigger" class="payment-trigger" aria-haspopup="menu"
+                                aria-expanded="false" aria-controls="payment-menu" aria-labelledby="payment-label payment-value">
+                            <span class="payment-icon"></span>
+                            <span id="payment-value"></span>
+                            <?= icon('ChevronDown', 18) ?>
+                        </button>
+                        <div id="payment-menu" role="menu" aria-labelledby="payment-label" inert>
+                            <?php foreach (PAYMENT_METHODS as $method): ?>
+                                <?php [$symbol, $description] = $paymentOptions[$method]; ?>
+                                <button type="button" role="menuitemradio" tabindex="-1" value="<?= e($method) ?>"
+                                        class="payment-option" aria-checked="false">
+                                    <?= icon($symbol, 22) ?>
+                                    <span><strong><?= e($method) ?></strong><small><?= e($description) ?></small></span>
+                                    <?= icon('Check', 19) ?>
+                                </button>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                    <div class="payment-panel" data-method="Cash on Delivery" inert>
+                        <div><div class="payment-content payment-info">
+                            <?= icon('Info', 19) ?>
+                            <span>Pay in cash when your order is delivered.</span>
+                        </div></div>
+                    </div>
+                    <div class="payment-panel" data-method="Card Payment" inert>
+                        <div><div class="payment-content">
+                            <div class="payment-logos">
+                                <span>VISA</span>
+                                <span class="payment-mastercard" role="img" aria-label="Mastercard"></span>
+                            </div>
+                            <label for="card-preview">Card number</label>
+                            <input id="card-preview" placeholder="1234 5678 9012 3456" autocomplete="off" disabled>
+                            <div class="payment-card-row">
+                                <div>
+                                    <label for="expiry-preview">Expiry date</label>
+                                    <input id="expiry-preview" placeholder="MM / YY" autocomplete="off" disabled>
+                                </div>
+                                <div>
+                                    <label for="cvv-preview">CVV</label>
+                                    <input id="cvv-preview" placeholder="&bull;&bull;&bull;" autocomplete="off" disabled>
+                                </div>
+                            </div>
+                        </div></div>
+                    </div>
+                    <div class="payment-panel" data-method="Online Banking" inert>
+                        <div><div class="payment-content">
+                            <div class="payment-logos"><span>FPX</span></div>
+                            <label for="bank">Select your bank</label>
+                            <select id="bank">
+                                <option value="">Choose a bank</option>
+                                <option>Maybank</option>
+                                <option>CIMB Bank</option>
+                                <option>Public Bank</option>
+                                <option>Hong Leong Bank</option>
+                                <option>RHB Bank</option>
+                            </select>
+                        </div></div>
+                    </div>
+                </div>
+                <small class="payment-note">This places your order only. No money will be taken on this page.</small>
             </div>
 
-            <button type="submit" class="primary-btn action-button">Place order</button>
+            <div class="payment-total"><span>Total payment</span><strong><?= formatPrice($grandTotal) ?></strong></div>
+            <button type="submit" class="primary-btn action-button" id="place-order">Place order</button>
         </form>
 
     </section>

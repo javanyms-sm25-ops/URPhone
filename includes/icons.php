@@ -3,6 +3,12 @@
 function icon(string $name, int $size = 20): string
 {
     static $paths = [
+        'Banknote' => '<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+        'CreditCard' => '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
+        'Landmark' => '<path d="M3 22h18M6 18v-7m4 7v-7m4 7v-7m4 7v-7M12 2l10 5H2z"/>',
+        'ChevronDown' => '<path d="m6 9 6 6 6-6"/>',
+        'Check' => '<path d="M20 6 9 17l-5-5"/>',
+        'Info' => '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>',
         'Search' => '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
         'ShoppingCart' => '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
         'Heart' => '<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/>',

@@ -210,11 +210,225 @@ document.addEventListener('submit', event => {
     const prompt = event.submitter?.dataset.confirm;
     if (prompt && !window.confirm(prompt)) event.preventDefault();
 });
-document.querySelectorAll('.cart-qty-input').forEach(input => {
-    input.addEventListener('change', () => {
-        if (input.checkValidity()) input.form.requestSubmit();
+function bindCart(form) {
+    const content = form.closest('#cart-content');
+    const badge = document.querySelector('.store-cart');
+    const checkout = form.querySelector('.checkout a');
+    let timer;
+    let saving = false;
+    let dirty = false;
+    let checkoutPending = false;
+    const removals = new Set();
+
+    function applyCart(next, sent) {
+        const count = next.dataset.count;
+        content.dataset.count = count;
+        badge.querySelector('span').textContent = count;
+        badge.setAttribute('aria-label', 'Cart, ' + count + ' items');
+        if (!next.querySelector('#cart-form')) {
+            content.replaceChildren(...next.childNodes);
+            return;
+        }
+
+        // Keep live inputs in place so typing and holding a stepper never lose focus.
+        const rows = new Map([...form.querySelectorAll('.cart-item')].map(row => [row.dataset.product, row]));
+        for (const updated of next.querySelectorAll('.cart-item')) {
+            const row = rows.get(updated.dataset.product);
+            if (!row) {
+                form.querySelector('.cart-list').append(updated);
+                continue;
+            }
+            rows.delete(updated.dataset.product);
+            const input = row.querySelector('.cart-qty-input');
+            const saved = updated.querySelector('.cart-qty-input');
+            input.max = saved.max;
+            if (sent.has(input.name) && input.valueAsNumber === Number(sent.get(input.name)) && input.value !== saved.value) {
+                input.value = saved.value;
+            }
+            input.defaultValue = saved.value;
+            for (const selector of ['.cart-unit-price', '.cart-item-price strong']) {
+                row.querySelector(selector).textContent = updated.querySelector(selector).textContent;
+            }
+        }
+        rows.forEach(row => row.remove());
+        form.querySelector('.summary-box strong').textContent = next.querySelector('.summary-box strong').textContent;
+    }
+
+    // Serialize writes to the session. Edits made in flight are sent together on the next pass.
+    async function save() {
+        clearTimeout(timer);
+        if (saving || !form.isConnected) return;
+        if (!removals.size && !form.checkValidity()) {
+            checkoutPending = false;
+            return;
+        }
+        const data = new FormData(form);
+        if (removals.size) {
+            const id = removals.values().next().value;
+            data.set('remove', id);
+            removals.delete(id);
+        }
+        dirty = removals.size > 0;
+        saving = true;
+        form.setAttribute('aria-busy', 'true');
+        try {
+            // Only submit whole numbers, including values entered with leading zeros.
+            for (const input of form.querySelectorAll('.cart-qty-input')) {
+                if (input.validity.valid) data.set(input.name, String(input.valueAsNumber));
+                else data.delete(input.name);
+            }
+            const response = await fetch(form.getAttribute('action'), {
+                method: 'POST', body: data, headers: { 'X-URPhone-Cart': 'update' }
+            });
+            if (response.redirected || response.status === 403) {
+                throw new Error('expired');
+            }
+            if (!response.ok) throw new Error('Cart unavailable');
+            const template = document.createElement('template');
+            template.innerHTML = await response.text();
+            const next = template.content.querySelector('#cart-content');
+            if (!next) throw new Error('Missing cart');
+            applyCart(next, data);
+            if (next.dataset.type !== 'success') checkoutPending = false;
+            if (next.dataset.notice && (!dirty || next.dataset.type !== 'success')) {
+                showToast(next.dataset.notice, next.dataset.type);
+            }
+        } catch (error) {
+            removals.clear();
+            checkoutPending = false;
+            dirty = true;
+            showToast(error.message === 'expired'
+                ? 'Session expired. Refresh the page and try again.'
+                : 'Could not confirm cart changes. Try again.');
+            return;
+        } finally {
+            saving = false;
+            form.removeAttribute('aria-busy');
+        }
+        if (dirty) save();
+        else if (checkoutPending && form.isConnected) location.assign(checkout.href);
+    }
+
+    form.addEventListener('input', event => {
+        if (!event.target.matches('.cart-qty-input')) return;
+        dirty = true;
+        clearTimeout(timer);
+        timer = setTimeout(save, 250);
     });
-});
+    form.addEventListener('change', event => {
+        if (event.target.matches('.cart-qty-input')) event.target.reportValidity();
+    });
+    form.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.matches('.cart-qty-input')) {
+            event.preventDefault();
+            form.requestSubmit();
+        }
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (event.submitter?.name === 'remove') {
+            removals.add(event.submitter.value);
+            checkoutPending = false;
+            dirty = true;
+        }
+        save();
+    });
+    checkout.addEventListener('click', event => {
+        if (!form.reportValidity()) {
+            event.preventDefault();
+            return;
+        }
+        if (!dirty && !saving) return;
+        event.preventDefault();
+        checkoutPending = true;
+        save();
+    });
+}
+
+const cartForm = document.querySelector('#cart-form');
+if (cartForm && window.fetch) bindCart(cartForm);
+
+function bindPaymentPicker(picker) {
+    const select = document.getElementById('payment_method');
+    const dropdown = picker.querySelector('.payment-dropdown');
+    const trigger = picker.querySelector('#payment-trigger');
+    const menu = picker.querySelector('#payment-menu');
+    const options = [...menu.querySelectorAll('.payment-option')];
+    const value = picker.querySelector('#payment-value');
+    const icon = picker.querySelector('.payment-icon');
+    const panels = picker.querySelectorAll('.payment-panel');
+    const order = select.form.querySelector('#place-order');
+    const amount = select.form.querySelector('.payment-total strong').textContent;
+
+    function syncSelection() {
+        const selected = options.find(option => option.value === select.value);
+        value.textContent = selected.value;
+        icon.replaceChildren(selected.querySelector('svg').cloneNode(true));
+        options.forEach(option => option.setAttribute('aria-checked', option === selected));
+        panels.forEach(panel => panel.inert = panel.dataset.method !== selected.value);
+        order.textContent = selected.value === 'Cash on Delivery' ? 'Place order' : 'Place order · ' + amount;
+    }
+
+    function toggleMenu(open) {
+        if (open) {
+            const rect = trigger.getBoundingClientRect();
+            const below = window.innerHeight - rect.bottom;
+            const above = below < menu.scrollHeight + 16 && rect.top > below;
+            dropdown.classList.toggle('opens-up', above);
+            menu.style.maxHeight = Math.max(96, (above ? rect.top : below) - 16) + 'px';
+        }
+        trigger.setAttribute('aria-expanded', open);
+        menu.inert = !open;
+        if (open) menu.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+    }
+
+    trigger.addEventListener('click', () => toggleMenu(menu.inert));
+    options.forEach(option => option.addEventListener('click', () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        toggleMenu(false);
+        trigger.focus({ preventScroll: true });
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            value.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], 220);
+            icon.animate([{ transform: 'scale(.7)' }, { transform: 'scale(1.12)' }, { transform: 'none' }], 250);
+        }
+    }));
+    dropdown.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !menu.inert) {
+            event.preventDefault();
+            toggleMenu(false);
+            trigger.focus();
+            return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const index = options.indexOf(document.activeElement);
+        if (menu.inert) toggleMenu(true);
+        if (event.key === 'Home') options[0].focus();
+        else if (event.key === 'End') options[options.length - 1].focus();
+        else if (index !== -1) {
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            options[(index + step + options.length) % options.length].focus();
+        }
+    });
+    dropdown.addEventListener('focusout', event => {
+        if (!dropdown.contains(event.relatedTarget)) toggleMenu(false);
+    });
+    document.addEventListener('click', event => {
+        if (!menu.inert && !dropdown.contains(event.target)) toggleMenu(false);
+    });
+
+    // Keep the native select as the only payment field submitted to checkout.
+    select.addEventListener('change', syncSelection);
+    window.addEventListener('pageshow', syncSelection);
+    syncSelection();
+    select.hidden = true;
+    document.getElementById('payment-label').htmlFor = trigger.id;
+    picker.hidden = false;
+}
+
+const paymentPicker = document.querySelector('.payment-picker');
+if (paymentPicker && 'inert' in HTMLElement.prototype) bindPaymentPicker(paymentPicker);
 
 const slides = document.querySelectorAll('.slider-image');
 const dots = document.querySelectorAll('.slider-dots .dot');
