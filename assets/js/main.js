@@ -15,6 +15,144 @@ document.querySelectorAll('dialog').forEach(dialog => {
     if (dialog.hasAttribute('data-open') || dialog.querySelector('[role="alert"]')) dialog.showModal();
 });
 
+const toastStack = document.querySelector('.toast-stack');
+const toastTemplate = document.querySelector('#toast-template');
+
+function bindToastMotion(toast, duration) {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const entrance = !reduceMotion && toast.animate([
+        { transform: 'translateX(calc(100% + 28px))', opacity: 0 },
+        { transform: 'translateX(0)', opacity: 1 }
+    ], { duration: 320, easing: 'cubic-bezier(.2,.8,.24,1)' });
+    let countdown;
+    let drag;
+    let hovering = false;
+    let closing = false;
+
+    function dismiss(direction = 1) {
+        if (closing) return;
+        closing = true;
+        countdown?.pause();
+        if (reduceMotion) {
+            toast.remove();
+            return;
+        }
+        const exit = toast.animate([
+            { transform: 'translateX(' + direction * 115 + '%)', opacity: 0 }
+        ], { duration: 200, easing: 'ease-in', fill: 'forwards' });
+        exit.onfinish = () => toast.remove();
+    }
+    toast.querySelector('button').addEventListener('click', () => dismiss());
+
+    // The progress bar is the timer. Pausing it preserves the exact remaining time.
+    function syncCountdown() {
+        if (!countdown || closing || countdown.playState === 'finished') return;
+        if (hovering || drag || toast.matches(':focus-within')) countdown.pause();
+        else countdown.play();
+    }
+
+    if (duration) {
+        const bar = document.createElement('span');
+        bar.className = 'toast-progress';
+        bar.setAttribute('aria-hidden', 'true');
+        toast.append(bar);
+        countdown = bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
+            duration, fill: 'forwards', easing: reduceMotion ? 'steps(10)' : 'linear'
+        });
+        countdown.onfinish = () => dismiss();
+        toast.addEventListener('pointerenter', event => {
+            hovering = event.pointerType === 'mouse';
+            syncCountdown();
+        });
+        toast.addEventListener('pointerleave', () => {
+            hovering = false;
+            syncCountdown();
+        });
+        toast.addEventListener('focusin', syncCountdown);
+        toast.addEventListener('focusout', syncCountdown);
+    }
+
+    toast.addEventListener('pointerdown', event => {
+        if (closing || !event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, offset: 0 };
+        toast.setPointerCapture(event.pointerId);
+        syncCountdown();
+    });
+    toast.addEventListener('pointermove', event => {
+        if (event.pointerId !== drag?.id) return;
+        const dx = event.clientX - drag.x;
+        if (!drag.offset && Math.abs(dx) < Math.max(5, Math.abs(event.clientY - drag.y))) return;
+        if (!drag.offset && entrance) entrance.cancel();
+        drag.offset = dx;
+        toast.classList.add('is-dragging');
+        toast.style.transform = 'translateX(' + dx + 'px)';
+        toast.style.opacity = Math.max(0.28, 1 - Math.abs(dx) / toast.offsetWidth);
+    });
+    function endDrag(event) {
+        if (event.pointerId !== drag?.id) return;
+        const { offset } = drag;
+        drag = null;
+        if (event.type === 'pointerup' && Math.abs(offset) >= toast.offsetWidth * 0.28) {
+            dismiss(Math.sign(offset));
+            return;
+        }
+        toast.classList.remove('is-dragging');
+        toast.style.removeProperty('transform');
+        toast.style.removeProperty('opacity');
+        syncCountdown();
+    }
+    toast.addEventListener('pointerup', endDrag);
+    toast.addEventListener('pointercancel', endDrag);
+    toast.addEventListener('lostpointercapture', endDrag);
+}
+
+// Native dialogs sit above the page. Keep the same viewport position inside their top layer.
+function dialogToastStack(dialog) {
+    let stack = dialog.querySelector('.toast-stack');
+    if (stack) return stack;
+    stack = toastStack.cloneNode(false);
+    dialog.append(stack);
+    const reserveSpace = new ResizeObserver(() => {
+        if (stack.childElementCount) {
+            dialog.style.setProperty('--toast-space', Math.ceil(stack.getBoundingClientRect().bottom) + 'px');
+        } else {
+            dialog.style.removeProperty('--toast-space');
+        }
+    });
+    reserveSpace.observe(stack);
+    dialog.addEventListener('close', () => {
+        reserveSpace.disconnect();
+        dialog.style.removeProperty('--toast-space');
+        stack.remove();
+    }, { once: true });
+    return stack;
+}
+
+function showToast(message, type = 'error', source = null) {
+    if (!message || !toastStack || !toastTemplate) return;
+    const dialog = document.querySelector('dialog[open]');
+    const stack = dialog ? dialogToastStack(dialog) : toastStack;
+    if ([...stack.querySelectorAll('.toast-copy p')].some(item => item.textContent === message)) return;
+
+    const toast = toastTemplate.content.firstElementChild.cloneNode(true);
+    const copy = toast.querySelector('.toast-copy');
+    toast.classList.add(type);
+    copy.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    copy.querySelector('strong').textContent = { success: 'Success', warning: 'Warning', error: 'Error' }[type] || 'Information';
+    if (stack.children.length >= 3) stack.firstElementChild.remove();
+    stack.append(toast);
+    copy.querySelector('p').textContent = message;
+    // Validation errors in a dialog stay visible until dismissed.
+    bindToastMotion(toast, source?.closest('dialog') ? 0 : type === 'success' ? 4000 : 7000);
+}
+
+// Keep detailed form errors inline and leave the original messages intact without JavaScript.
+document.querySelectorAll('[data-toast]').forEach(source => {
+    showToast(source.dataset.summary || source.textContent.trim(), source.dataset.toast, source);
+    if (!source.dataset.summary) source.hidden = true;
+});
+window.addEventListener('pagehide', () => toastStack?.replaceChildren());
+
 function bindProductEditor(results) {
     // A direct edit link or a failed save renders the dialog on the first request.
     if (document.querySelector('#edit-product')) {
@@ -42,7 +180,7 @@ function bindProductEditor(results) {
             });
             if (signal.aborted) return;
             if (response.redirected || response.status === 403) {
-                status.textContent = 'Session ended. Sign in again to edit products.';
+                showToast('Session ended. Sign in again to edit products.');
                 return;
             }
             if (!response.ok) throw new Error('Product unavailable');
@@ -56,7 +194,7 @@ function bindProductEditor(results) {
             results.after(dialog);
             dialog.showModal();
         } catch (error) {
-            if (!signal.aborted) status.textContent = 'Could not load this product. Refresh and try again.';
+            if (!signal.aborted) showToast('Could not load this product. Refresh and try again.');
         } finally {
             link.removeAttribute('aria-busy');
         }
@@ -230,8 +368,8 @@ function bindLiveSearch(form, results, preview = false) {
             });
             if (signal.aborted) return;
             if (response.redirected || response.status === 403) {
-                if (preview) results.hidden = false;
-                status.textContent = 'Session ended. Sign in again to search.';
+                status.textContent = '';
+                showToast('Session ended. Sign in again to search.');
                 return;
             }
             if (!response.ok) throw new Error('Search unavailable');
@@ -260,8 +398,10 @@ function bindLiveSearch(form, results, preview = false) {
                 link.textContent = 'Open full search results';
                 results.replaceChildren(link);
                 results.hidden = false;
+                showToast('Search suggestions are unavailable.', 'warning');
             } else {
-                status.textContent = 'Search failed. Previous results are still shown. Try again.';
+                status.textContent = '';
+                showToast('Search failed. Previous results are still shown. Try again.');
             }
         } finally {
             if (!signal.aborted) results.removeAttribute('aria-busy');

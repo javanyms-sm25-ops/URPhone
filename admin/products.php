@@ -260,7 +260,7 @@ function renderProductDialog(array $fields, array $product, array $photos, strin
                 <?= icon('X', 20) ?>
             </button>
         </div>
-        <?php if ($error): ?><p class="auth-feedback error" role="alert"><?= e($error) ?></p><?php endif; ?>
+        <?php if ($error): ?><p class="auth-feedback error" role="alert" data-toast="error"><?= e($error) ?></p><?php endif; ?>
         <form id="<?= $form ?>" method="post" enctype="multipart/form-data" class="edit-phone"
               <?php if ($editing): ?>action="<?= e(productListUrl($id)) ?>"<?php endif; ?>>
             <?= csrfField() ?>

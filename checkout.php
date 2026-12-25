@@ -75,7 +75,7 @@ include 'includes/header.php';
         <h1 class="page-title">Complete your order</h1>
 
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="Could not place your order."><?= e($error) ?></div>
         <?php endif; ?>
 
         <form method="post" class="form-stack">

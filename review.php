@@ -82,7 +82,7 @@ include 'includes/header.php';
         </div>
 
         <?php if (empty($orderItems)): ?>
-            <div class="auth-feedback error">No products found in this order.</div>
+            <div class="auth-feedback error" data-toast="error" data-summary="Review unavailable.">No products found in this order.</div>
         <?php endif; ?>
 
         <div class="review-list">

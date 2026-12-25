@@ -59,10 +59,10 @@ include 'includes/header.php';
         <p class="subtitle">Set up your member profile to save orders and continue shopping.</p>
 
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="Could not create account."><?= e($error) ?></div>
         <?php endif; ?>
         <?php if ($success !== ''): ?>
-            <div class="auth-feedback success"><?php echo e($success); ?></div>
+            <div class="auth-feedback success" data-toast="success"><?= e($success) ?></div>
         <?php endif; ?>
 
         <form method="post" class="form-stack" autocomplete="off">

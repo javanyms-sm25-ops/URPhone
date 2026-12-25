@@ -53,10 +53,10 @@ include 'includes/header.php';
         <p class="subtitle"><?= $token ? 'Choose a new password.' : 'Request a one-time link by email.' ?></p>
 
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="<?= $token ? 'Could not reset password.' : 'Could not request a reset link.' ?>"><?= e($error) ?></div>
         <?php endif; ?>
         <?php if ($success !== ''): ?>
-            <div class="auth-feedback success"><?php echo e($success); ?></div>
+            <div class="auth-feedback success" data-toast="success"><?= e($success) ?></div>
         <?php endif; ?>
 
         <form method="post" class="form-stack">

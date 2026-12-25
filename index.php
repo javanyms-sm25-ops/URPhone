@@ -115,8 +115,14 @@ include 'includes/header.php';
                 <option value="<?= $key ?>" <?= $key === $sort ? 'selected' : '' ?>><?= $label ?></option>
                 <?php endforeach; ?>
             </select>
-            <input type="number" aria-label="Minimum price" name="min_price" value="<?= e($min) ?>" step="0.01" min="0" placeholder="RM Min">
-            <input type="number" aria-label="Maximum price" name="max_price" value="<?= e($max) ?>" step="0.01" min="0" placeholder="RM Max">
+            <label class="price-field">
+                <span aria-hidden="true">RM</span>
+                <input type="number" aria-label="Minimum price (RM)" name="min_price" value="<?= e($min) ?>" step="0.01" min="0" placeholder="Min">
+            </label>
+            <label class="price-field">
+                <span aria-hidden="true">RM</span>
+                <input type="number" aria-label="Maximum price (RM)" name="max_price" value="<?= e($max) ?>" step="0.01" min="0" placeholder="Max">
+            </label>
             <label><input type="checkbox" name="deals" <?= $deals ? 'checked' : '' ?>> On sale</label>
             <label><input type="checkbox" name="stock" <?= $inStock ? 'checked' : '' ?>> In stock</label>
             <button class="primary-btn"><?= icon('SlidersHorizontal',16) ?> Apply</button>
@@ -126,7 +132,14 @@ include 'includes/header.php';
             <?php foreach ($products as $phone) { productTile($phone, in_array($phone['id'], $saved, true)); } ?>
         </div>
         <?php if (!$products): ?>
-            <div class="empty-card"><h2><?= $min !== null && $max !== null && $min > $max ? 'Minimum price exceeds maximum price.' : 'No matching phones' ?></h2><a href="index.php#catalog">View all phones</a></div>
+            <div class="empty-card">
+                <?php if ($min !== null && $max !== null && $min > $max): ?>
+                    <h2 data-toast="warning" data-summary="Check your price range.">Minimum price exceeds maximum price.</h2>
+                <?php else: ?>
+                    <h2>No matching phones</h2>
+                <?php endif; ?>
+                <a href="index.php#catalog">View all phones</a>
+            </div>
         <?php endif; ?>
     </section>
 </main>

@@ -118,6 +118,7 @@ if (!$pdo) {
         $users = $stmt->fetchAll();
     } catch (PDOException $e) {
         http_response_code(500);
+        $messageType = 'error';
         $message = 'Failed to load users.';
     }
 }
@@ -143,7 +144,7 @@ include '../includes/header.php';
         </div>
 
         <?php if ($message && !$createError): ?>
-            <div class="auth-feedback <?php echo e($messageType); ?>"><?php echo e($message); ?></div>
+            <div class="auth-feedback <?= e($messageType) ?>" data-toast="<?= e($messageType) ?>"><?= e($message) ?></div>
         <?php endif; ?>
 
         <dialog id="create-user" class="user-dialog" aria-labelledby="create-user-title">
@@ -154,7 +155,7 @@ include '../includes/header.php';
                 </button>
             </div>
             <?php if ($createError): ?>
-                <div class="auth-feedback error" role="alert"><?= e($message) ?></div>
+                <div class="auth-feedback error" role="alert" data-toast="error"><?= e($message) ?></div>
             <?php endif; ?>
             <form method="post" class="admin-form" autocomplete="off">
                 <?= csrfField() ?>

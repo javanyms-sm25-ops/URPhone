@@ -4,8 +4,14 @@ require_once 'includes/app.php';
 $productId = (int) ($_GET['id'] ?? 0);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isAdmin() && isset($_POST['review_id'])) {
-    $pdo->prepare('UPDATE product_reviews SET is_approved = ? WHERE id = ? AND product_id = ?')
-        ->execute([($_POST['action'] ?? '') === 'restore' ? 1 : 0, (int) $_POST['review_id'], $productId]);
+    $restore = ($_POST['action'] ?? '') === 'restore';
+    $update = $pdo->prepare('UPDATE product_reviews SET is_approved = ? WHERE id = ? AND product_id = ?');
+    $update->execute([$restore ? 1 : 0, (int) $_POST['review_id'], $productId]);
+    if ($update->rowCount()) {
+        setFlashMessage('success', $restore ? 'Review restored.' : 'Review hidden.');
+    } else {
+        setFlashMessage('warning', 'No review was changed.');
+    }
     redirect('product_details.php?id=' . $productId . '#reviews');
 }
 if ($productId <= 0) {

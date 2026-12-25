@@ -105,10 +105,10 @@ include 'includes/header.php';
         <h1 class="page-title">My profile</h1>
 
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="<?= ($formAction ?? '') === 'password' ? 'Could not update password.' : 'Could not update profile.' ?>"><?= e($error) ?></div>
         <?php endif; ?>
         <?php if ($success !== ''): ?>
-            <div class="auth-feedback success"><?php echo e($success); ?></div>
+            <div class="auth-feedback success" data-toast="success"><?= e($success) ?></div>
         <?php endif; ?>
 
         <?php if ($user): ?>

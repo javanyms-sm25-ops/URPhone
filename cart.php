@@ -82,7 +82,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $cartData = getCartItems($pdo);
-$flashMessage = getFlashMessage();
 $pageTitle = 'Cart | URPhone';
 $bodyClass = 'catalog-body';
 $basePath = '';
@@ -99,10 +98,6 @@ include 'includes/header.php';
             </div>
             <a href="index.php#catalog" class="card-link inline-link">Continue shopping</a>
         </div>
-
-        <?php if ($flashMessage): ?>
-            <div class="auth-feedback <?php echo e($flashMessage['type']); ?>"><?php echo e($flashMessage['message']); ?></div>
-        <?php endif; ?>
 
         <?php if (!$cartData['items']): ?>
             <div class="empty-card">

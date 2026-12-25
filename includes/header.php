@@ -67,5 +67,16 @@ $headerMessage = getFlashMessage();
     </nav>
 <?php endif; ?>
 <?php if ($headerMessage): ?>
-    <div class="container"><p role="status" class="auth-feedback <?= e($headerMessage['type']) ?>"><?= e($headerMessage['message']) ?></p></div>
+    <div class="container"><p role="status" class="auth-feedback <?= e($headerMessage['type']) ?>" data-toast="<?= e($headerMessage['type']) ?>"><?= e($headerMessage['message']) ?></p></div>
 <?php endif; ?>
+<div class="toast-stack" role="region" aria-label="Notifications"></div>
+<template id="toast-template">
+    <div class="toast">
+        <span class="toast-icon"><?= icon('CircleCheck', 26) ?><?= icon('CircleAlert', 26) ?></span>
+        <div class="toast-copy">
+            <strong></strong>
+            <p></p>
+        </div>
+        <button type="button" class="dialog-close" title="Dismiss" aria-label="Dismiss notification"><?= icon('X', 21) ?></button>
+    </div>
+</template>

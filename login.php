@@ -2,7 +2,6 @@
 require_once 'includes/app.php';
 
 $error = '';
-$flashMessage = getFlashMessage();
 $email = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -32,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $next = $_SESSION['next'] ?? '';
                 unset($_SESSION['next']);
+                setFlashMessage('success', 'Signed in successfully.');
                 redirect(in_array($next, ['checkout.php','wishlist.php','order_history.php'], true) ? $next : 'index.php');
             }
         } else {
@@ -52,11 +52,8 @@ include 'includes/header.php';
         <h1>URPhone Account</h1>
         <p class="subtitle">Sign in to manage your profile, cart, and orders.</p>
 
-        <?php if ($flashMessage): ?>
-            <div class="auth-feedback <?php echo e($flashMessage['type']); ?>"><?php echo e($flashMessage['message']); ?></div>
-        <?php endif; ?>
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="Sign-in failed."><?= e($error) ?></div>
         <?php endif; ?>
 
         <form method="post" class="form-stack" autocomplete="off">

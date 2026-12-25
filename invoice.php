@@ -7,7 +7,6 @@ if (!isLoggedIn()) {
 }
 
 $orderId = (int) ($_GET['id'] ?? 0);
-$flashMessage = getFlashMessage();
 $order = null;
 $orderItems = [];
 $error = '';
@@ -60,12 +59,8 @@ include 'includes/header.php';
 
 <main class="page-shell container">
     <section class="panel-card invoice-card invoice-card-real">
-        <?php if ($flashMessage): ?>
-            <div class="auth-feedback <?php echo e($flashMessage['type']); ?>"><?php echo e($flashMessage['message']); ?></div>
-        <?php endif; ?>
-
         <?php if ($error !== ''): ?>
-            <div class="auth-feedback error"><?php echo e($error); ?></div>
+            <div class="auth-feedback error" data-toast="error" data-summary="Could not open invoice."><?= e($error) ?></div>
         <?php elseif ($order): ?>
             <div class="invoice-hero">
                 <div>
