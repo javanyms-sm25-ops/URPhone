@@ -38,6 +38,32 @@ usort($products, fn($a,$b) => (match ($sort) {
     'new' => $b['id'] <=> $a['id'],
     default => ($b['stock'] > 0) <=> ($a['stock'] > 0),
 }) ?: $a['id'] <=> $b['id']);
+if (($_SERVER['HTTP_X_URPHONE_SEARCH'] ?? '') === 'suggestions') {
+    if (!isAdmin()) {
+        http_response_code(403);
+        exit;
+    }
+    // The search form may be on a page inside admin/ or a subdirectory installation.
+    $shop = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\') . '/';
+    ?>
+    <div id="phone-matches" class="phone-matches" aria-live="polite">
+        <?php foreach (array_slice($products, 0, 5) as $phone): ?>
+            <a href="<?= e($shop) ?>product_details.php?id=<?= (int) $phone['id'] ?>">
+                <img src="<?= e(str_starts_with($phone['url'], 'assets/') ? $shop . $phone['url'] : $phone['url']) ?>" alt="">
+                <span><?= e($phone['title']) ?><small><?= e($phone['brand']) ?> &middot; <?= $phone['stock'] ? 'In stock' : 'Out of stock' ?></small></span>
+                <strong><?= formatPrice(getNowPrice($phone)) ?></strong>
+            </a>
+        <?php endforeach; ?>
+        <?php if ($products): ?>
+            <a class="all-matches" href="<?= e($shop) ?>index.php?search=<?= urlencode($keyword) ?>">View all results (<?= count($products) ?>)</a>
+        <?php else: ?>
+            <p>No matching phones.</p>
+        <?php endif; ?>
+    </div>
+    <?php
+    exit;
+}
+
 $saved = favoriteIds($pdo);
 $pageTitle = ($keyword ?: 'Phone store') . ' | URPhone';
 include 'includes/header.php';

@@ -38,13 +38,17 @@ $headerMessage = getFlashMessage();
             </nav>
         </div>
         <div class="store-row">
-            <a class="store-brand" href="<?= $basePath ?>index.php"><?= icon('ShoppingBag',40) ?>URPhone</a>
             <form class="store-search" role="search" action="<?= $basePath ?>index.php">
-                <input type="search" name="search" placeholder="Search phones, brands and more" aria-label="Search phones" value="<?= e($keyword ?? '') ?>">
+                <input type="search" name="search" placeholder="Search phones, brands and more" aria-label="Search phones" value="<?= e($keyword ?? '') ?>"
+                    <?php if (isAdmin()): ?>autocomplete="off" aria-controls="phone-matches"<?php endif; ?>>
                 <button aria-label="Search" title="Search"><?= icon('Search',22) ?></button>
+                <?php if (isAdmin()): ?>
+                    <div class="phone-matches" id="phone-matches" aria-live="polite" hidden></div>
+                <?php endif; ?>
             </form>
             <a class="store-cart" href="<?= $basePath ?>cart.php" aria-label="Cart, <?= cartItemCount() ?> items"><?= icon('ShoppingCart',29) ?><span><?= cartItemCount() ?></span></a>
             <nav class="suggestions" aria-label="Quick links">
+                <a href="<?= $basePath ?>index.php">Home</a>
                 <a href="<?= $basePath ?>index.php?deals=1">Phone deals</a>
                 <?php foreach ($headerBrands as $name): ?>
                     <a href="<?= $basePath ?>index.php?brand=<?= urlencode($name) ?>"><?= e($name) ?></a>

@@ -108,8 +108,8 @@ if (!$pdo) {
         $params = [];
 
         if ($search !== '') {
-            $query .= ' WHERE full_name LIKE ? OR email LIKE ? OR id LIKE ? OR role LIKE ?';
-            $params = array_fill(0, 4, "%$search%");
+            $query .= " WHERE full_name LIKE ? OR email LIKE ? OR id LIKE ? OR role LIKE ? OR (role = 'user' AND ? = 'member')";
+            $params = ["%$search%", "%$search%", "%$search%", "%$search%", strtolower($search)];
         }
 
         $query .= ' ORDER BY id ASC';
@@ -117,38 +117,59 @@ if (!$pdo) {
         $stmt->execute($params);
         $users = $stmt->fetchAll();
     } catch (PDOException $e) {
+        http_response_code(500);
         $message = 'Failed to load users.';
     }
 }
 
+if (($_SERVER['HTTP_X_URPHONE_SEARCH'] ?? '') === 'results') {
+    renderUserResults($users);
+    exit;
+}
+$createError = ($action ?? '') === 'create' && $messageType === 'error';
 include '../includes/header.php';
 ?>
 
 <main class="page-shell container">
     <section class="panel-card">
-        <p class="eyebrow">Admin panel</p>
-        <h1 class="page-title">User Management</h1>
+        <div class="row-head accounts-heading">
+            <div>
+                <p class="eyebrow">Admin panel</p>
+                <h1 class="page-title">User Management</h1>
+            </div>
+            <button type="button" class="primary-btn" commandfor="create-user" command="show-modal" aria-haspopup="dialog">
+                <?= icon('Plus', 18) ?> Create new user
+            </button>
+        </div>
 
-        <?php if ($message): ?>
+        <?php if ($message && !$createError): ?>
             <div class="auth-feedback <?php echo e($messageType); ?>"><?php echo e($message); ?></div>
         <?php endif; ?>
 
-        <details class="user-create-card" <?= $message ? 'open' : '' ?>>
-            <summary>Create new user</summary>
-            <form method="post" class="admin-form">
+        <dialog id="create-user" class="user-dialog" aria-labelledby="create-user-title">
+            <div class="row-head">
+                <h2 id="create-user-title">Create new user</h2>
+                <button type="button" class="dialog-close" commandfor="create-user" command="close" aria-label="Close" title="Close">
+                    <?= icon('X', 20) ?>
+                </button>
+            </div>
+            <?php if ($createError): ?>
+                <div class="auth-feedback error" role="alert"><?= e($message) ?></div>
+            <?php endif; ?>
+            <form method="post" class="admin-form" autocomplete="off">
                 <?= csrfField() ?>
                 <input type="hidden" name="action" value="create">
                 <div class="form-row">
                     <label for="full_name">Full name</label>
-                    <input id="full_name" type="text" name="full_name" value="<?php echo e($newFullName); ?>" required>
+                    <input id="full_name" type="text" name="full_name" value="<?= e($newFullName) ?>" maxlength="100" required autofocus>
                 </div>
                 <div class="form-row">
                     <label for="email">Email address</label>
-                    <input id="email" type="email" name="email" value="<?php echo e($newEmail); ?>" required>
+                    <input id="email" type="email" name="email" value="<?= e($newEmail) ?>" maxlength="100" required>
                 </div>
                 <div class="form-row">
                     <label for="password">Password</label>
-                    <input id="password" type="password" name="password" required>
+                    <input id="password" type="password" name="password" autocomplete="new-password" required>
                 </div>
                 <div class="form-row">
                     <label for="role">Role</label>
@@ -158,22 +179,29 @@ include '../includes/header.php';
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <button type="submit" class="primary-btn action-button">Create user</button>
-            </form>
-        </details>
-
-        <form method="get" class="search-form">
-            <div class="search-controls">
-                <input type="text" class="search-input" name="search" placeholder="Search by ID, name, email or role" value="<?php echo e($search); ?>">
-                <div class="search-actions">
-                    <button type="submit" class="action-button search-button">Search</button>
-                    <?php if ($search !== ''): ?>
-                        <a href="users.php" class="text-btn clear-button">Clear</a>
-                    <?php endif; ?>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-btn" commandfor="create-user" command="close">Cancel</button>
+                    <button type="submit" class="primary-btn">Create user</button>
                 </div>
-            </div>
+            </form>
+        </dialog>
+
+        <form method="get" class="shop-tools" data-live-search>
+            <input type="search" name="search" aria-label="Search accounts" aria-controls="search-results"
+                   placeholder="ID, name, email or role" value="<?= e($search) ?>">
+            <button type="submit" class="primary-btn">Search</button><a href="users.php" data-clear-search>Clear</a>
         </form>
 
+        <p class="search-status" role="status"></p>
+        <?php renderUserResults($users); ?>
+    </section>
+</main>
+<?php include '../includes/footer.php';
+
+function renderUserResults(array $users): void
+{
+    ?>
+    <div id="search-results" data-count="<?= count($users) ?>">
         <?php if ($users): ?>
             <div class="table-responsive">
                 <table class="admin-table">
@@ -240,6 +268,6 @@ include '../includes/header.php';
         <?php else: ?>
             <p>No users found.</p>
         <?php endif; ?>
-    </section>
-</main>
-<?php include '../includes/footer.php'; ?>
+    </div>
+    <?php
+}

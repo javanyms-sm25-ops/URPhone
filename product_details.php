@@ -101,9 +101,11 @@ include 'includes/header.php';
                 <div class="product-image-slider">
                     <button aria-label="Previous image" class="slider-arrow slider-prev"><?= icon('ChevronLeft') ?></button>
                     <div class="slider-container">
-                        <div class="slider-track" id="slider-track">
+                        <div class="slider-track" id="slider-track" data-gallery>
                             <?php foreach ($productImages as $index => $image): ?>
-                                <img src="<?php echo e($image['url']); ?>" alt="<?php echo e($product['title']); ?>" class="slider-image">
+                                <button type="button" data-preview aria-haspopup="dialog" title="View photo" <?= $index ? 'inert' : '' ?>>
+                                    <img src="<?= e($image['url']) ?>" alt="<?= e($product['title']) ?>" class="slider-image">
+                                </button>
                             <?php endforeach; ?>
                         </div>
                     </div>
@@ -324,4 +326,5 @@ include 'includes/header.php';
     <?php endif; ?>
 </main>
 
+<?php if ($product) include 'includes/photo_preview.php'; ?>
 <?php include 'includes/footer.php'; ?>
