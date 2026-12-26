@@ -430,6 +430,224 @@ function bindPaymentPicker(picker) {
 const paymentPicker = document.querySelector('.payment-picker');
 if (paymentPicker && 'inert' in HTMLElement.prototype) bindPaymentPicker(paymentPicker);
 
+function bindCatalogPicker(picker) {
+    const trigger = picker.querySelector('.catalog-picker-trigger');
+    const menu = picker.querySelector('.catalog-picker-menu');
+    const search = menu.querySelector('input[type=search]');
+    const list = menu.querySelector('.catalog-picker-options');
+    const options = [...list.querySelectorAll('button')];
+    const empty = list.querySelector('.brand-picker-empty');
+    const form = trigger.form;
+    const select = form.elements.namedItem(picker.dataset.catalogPicker);
+
+    function syncSelection() {
+        const label = select.selectedOptions[0].textContent.trim();
+        trigger.querySelector('span').textContent = label;
+        trigger.setAttribute('aria-label', select.getAttribute('aria-label') + ': ' + label);
+        options.forEach(option => option.setAttribute('aria-pressed', option.value === select.value));
+    }
+
+    function filterOptions() {
+        const query = search.value.trim().toLowerCase();
+        options.forEach(option => {
+            option.hidden = !option.querySelector('.catalog-picker-label').textContent.toLowerCase().includes(query);
+        });
+        empty.hidden = options.some(option => !option.hidden);
+        list.scrollTop = 0;
+    }
+
+    function positionMenu() {
+        const rect = trigger.getBoundingClientRect();
+        const { clientHeight, clientWidth } = document.documentElement;
+        const width = Math.min(270, clientWidth - 24);
+        const below = clientHeight - rect.bottom - 18;
+        const above = rect.top - 18;
+        const opensUp = below < 300 && above > below;
+        menu.style.width = width + 'px';
+        menu.style.left = Math.max(12, Math.min(rect.left, clientWidth - width - 12)) + 'px';
+        menu.style.top = opensUp ? 'auto' : rect.bottom + 6 + 'px';
+        menu.style.bottom = opensUp ? clientHeight - rect.top + 6 + 'px' : 'auto';
+        menu.style.maxHeight = Math.max(88, Math.min(300, opensUp ? above : below)) + 'px';
+        menu.style.setProperty('--picker-slide', opensUp ? '6px' : '-6px');
+    }
+
+    function repositionOpenMenu() {
+        if (menu.matches(':popover-open')) positionMenu();
+    }
+
+    menu.addEventListener('beforetoggle', event => {
+        if (event.newState === 'open') {
+            if (search) {
+                search.value = '';
+                filterOptions();
+            } else {
+                list.scrollTop = 0;
+            }
+            positionMenu();
+        }
+    });
+    window.addEventListener('resize', repositionOpenMenu);
+    window.addEventListener('scroll', repositionOpenMenu, { passive: true });
+    search?.addEventListener('input', filterOptions);
+    list.addEventListener('click', event => {
+        const option = event.target.closest('.catalog-picker-option');
+        if (!option) return;
+        const changed = select.value !== option.value;
+        select.value = option.value;
+        syncSelection();
+        menu.hidePopover();
+        trigger.focus({ preventScroll: true });
+        if (changed) form.requestSubmit();
+    });
+    picker.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        const open = menu.matches(':popover-open');
+        const visible = options.filter(option => !option.hidden);
+        if (event.key === 'Enter' && event.target === search) {
+            event.preventDefault();
+            visible[0]?.click();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (!open) {
+                menu.showPopover();
+                if (!search) (event.key === 'ArrowDown' ? visible[0] : visible.at(-1))?.focus();
+                return;
+            }
+            if (!visible.length) return;
+            const index = visible.indexOf(document.activeElement);
+            let next = (index + (event.key === 'ArrowDown' ? 1 : -1)) % visible.length;
+            if (event.key === 'ArrowUp' && index <= 0) next = index === 0 && search ? -1 : visible.length - 1;
+            (visible[next] || search).focus();
+        } else if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            menu.hidePopover();
+            trigger.focus({ preventScroll: true });
+        }
+    });
+    picker.addEventListener('focusout', event => {
+        if (event.relatedTarget && !picker.contains(event.relatedTarget)) menu.hidePopover();
+    });
+    select.addEventListener('change', syncSelection);
+    window.addEventListener('pageshow', syncSelection);
+    syncSelection();
+    select.hidden = true;
+    picker.hidden = false;
+}
+
+if ('showPopover' in HTMLElement.prototype) {
+    document.querySelectorAll('[data-catalog-picker]').forEach(bindCatalogPicker);
+}
+
+function bindLiveCatalog(form) {
+    const results = document.querySelector('#catalog-results');
+    const title = document.querySelector('#catalog .catalog-title h1');
+    const summary = document.querySelector('[data-catalog-summary]');
+    const status = document.querySelector('[data-catalog-status]');
+    let request;
+    let priceTimer;
+
+    async function loadCatalog(url, addHistory) {
+        request?.abort();
+        request = new AbortController();
+        const { signal } = request;
+        results.setAttribute('aria-busy', 'true');
+        status.textContent = 'Loading products...';
+        try {
+            const response = await fetch(url, { signal, headers: { 'X-URPhone-Search': 'catalog' } });
+            if (!response.ok || response.redirected) throw new Error('Catalog unavailable');
+            const html = await response.text();
+            if (signal.aborted) return;
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const next = template.content.querySelector('#catalog-results');
+            if (!next) throw new Error('Missing catalog results');
+
+            const counts = next.querySelector('[data-catalog-counts]').content.querySelectorAll('[data-brand]');
+            const brandCounts = new Map([...counts].map(item => [item.dataset.brand, item.textContent]));
+            form.querySelectorAll('#brand-menu .catalog-picker-option').forEach(option => {
+                option.querySelector('.brand-picker-count').textContent = brandCounts.get(option.value) ?? '0';
+            });
+            results.replaceChildren(...next.childNodes);
+            title.textContent = next.dataset.title;
+            summary.textContent = next.dataset.summary;
+            document.title = next.dataset.pageTitle;
+            if (addHistory && url.href !== location.href) history.pushState(null, '', url);
+            status.textContent = next.dataset.summary;
+            results.querySelectorAll('[data-toast]').forEach(source => {
+                showToast(source.dataset.summary || source.textContent.trim(), source.dataset.toast, source);
+            });
+        } catch {
+            if (signal.aborted) return;
+            status.textContent = '';
+            showToast('Could not update products. The previous results are still shown. Try Apply again.');
+        } finally {
+            if (!signal.aborted) results.removeAttribute('aria-busy');
+        }
+    }
+
+    form.addEventListener('input', event => {
+        if (!event.target.matches('input[name="min_price"], input[name="max_price"]')) return;
+        clearTimeout(priceTimer);
+        request?.abort();
+        results.removeAttribute('aria-busy');
+        status.textContent = '';
+        priceTimer = setTimeout(() => {
+            if (form.matches(':valid')) form.requestSubmit();
+        }, 350);
+    });
+    form.addEventListener('change', event => {
+        if (event.target.matches('input[name="deals"], input[name="stock"]') && form.matches(':valid')) {
+            form.requestSubmit();
+        }
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        clearTimeout(priceTimer);
+        const url = new URL(form.action);
+        url.search = new URLSearchParams(new FormData(form));
+        loadCatalog(url, true);
+    });
+    window.addEventListener('popstate', () => {
+        clearTimeout(priceTimer);
+        const url = new URL(location.href);
+        for (const field of form.elements) {
+            if (!field.name) continue;
+            const value = url.searchParams.get(field.name);
+            if (field.type === 'checkbox') {
+                field.checked = value !== null;
+            } else if (field instanceof HTMLSelectElement) {
+                field.value = value ?? '';
+                if (field.selectedIndex < 0) field.selectedIndex = 0;
+                field.dispatchEvent(new Event('change'));
+            } else {
+                field.value = value ?? '';
+            }
+        }
+        loadCatalog(url, false);
+    });
+}
+
+const liveCatalog = document.querySelector('[data-live-catalog]');
+if (liveCatalog && window.fetch && window.AbortController && history.pushState) bindLiveCatalog(liveCatalog);
+
+const emailPasswordField = document.querySelector('[data-email-password]');
+if (emailPasswordField) {
+    const password = emailPasswordField.querySelector('input');
+    const email = password.form.elements.namedItem('email');
+    const syncEmailPassword = () => {
+        const emailChanged = email.value.trim() !== email.defaultValue;
+        emailPasswordField.hidden = !emailChanged;
+        password.disabled = !emailChanged;
+        password.required = emailChanged;
+        if (!emailChanged) password.value = '';
+    };
+
+    email.addEventListener('input', syncEmailPassword);
+    email.addEventListener('change', syncEmailPassword);
+    window.addEventListener('pageshow', syncEmailPassword);
+    syncEmailPassword();
+}
+
 const slides = document.querySelectorAll('.slider-image');
 const dots = document.querySelectorAll('.slider-dots .dot');
 if (slides.length > 1) {

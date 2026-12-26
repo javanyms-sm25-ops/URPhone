@@ -32,12 +32,12 @@ $headerMessage = getFlashMessage();
                         <button>Logout</button>
                     </form>
                 <?php else: ?>
-                    <a href="<?= $basePath ?>register.php">Sign up</a>
                     <a href="<?= $basePath ?>login.php"><b>Sign in</b></a>
                 <?php endif; ?>
             </nav>
         </div>
         <div class="store-row">
+            <a class="store-brand" href="<?= $basePath ?>index.php">URPhone</a>
             <form class="store-search" role="search" action="<?= $basePath ?>index.php">
                 <input type="search" name="search" placeholder="Search phones, brands and more" aria-label="Search phones" value="<?= e($keyword ?? '') ?>"
                     <?php if (isAdmin()): ?>autocomplete="off" aria-controls="phone-matches"<?php endif; ?>>

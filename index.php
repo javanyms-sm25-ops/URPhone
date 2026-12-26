@@ -23,13 +23,14 @@ $air = $promos['iPhone Air'] ?? null;
 unset($promos['iPhone Air']);
 $promos = array_values($promos);
 usort($promos, fn($a,$b) => ($b['discount_price'] - $b['current_price']) <=> ($a['discount_price'] - $a['current_price']));
-$products = array_filter($all, function ($p) use ($selectedBrand,$keyword,$min,$max,$inStock,$deals) {
+$matchingProducts = array_filter($all, function ($p) use ($keyword,$min,$max,$inStock,$deals) {
     $price = getNowPrice($p);
-    return ($selectedBrand === 'all' || $p['brand'] === $selectedBrand)
-        && (!$inStock || $p['stock'] > 0) && (!$deals || getWasPrice($p))
+    return (!$inStock || $p['stock'] > 0) && (!$deals || getWasPrice($p))
         && ($min === null || $price >= $min) && ($max === null || $price <= $max)
         && ($keyword === '' || mb_stripos(implode(' ', [$p['brand'], $p['title'], $p['description'], $p['storage'], $p['color']]), $keyword) !== false);
 });
+$products = $selectedBrand === 'all' ? $matchingProducts
+    : array_filter($matchingProducts, fn($p) => $p['brand'] === $selectedBrand);
 usort($products, fn($a,$b) => (match ($sort) {
     'low' => getNowPrice($a) <=> getNowPrice($b),
     'high' => getNowPrice($b) <=> getNowPrice($a),
@@ -38,7 +39,9 @@ usort($products, fn($a,$b) => (match ($sort) {
     'new' => $b['id'] <=> $a['id'],
     default => ($b['stock'] > 0) <=> ($a['stock'] > 0),
 }) ?: $a['id'] <=> $b['id']);
-if (($_SERVER['HTTP_X_URPHONE_SEARCH'] ?? '') === 'suggestions') {
+header('Vary: X-URPhone-Search');
+$searchMode = $_SERVER['HTTP_X_URPHONE_SEARCH'] ?? '';
+if ($searchMode === 'suggestions') {
     if (!isAdmin()) {
         http_response_code(403);
         exit;
@@ -64,8 +67,32 @@ if (($_SERVER['HTTP_X_URPHONE_SEARCH'] ?? '') === 'suggestions') {
     exit;
 }
 
+$brandOptions = ['all' => 'All brands'] + array_column($brands, 'brand', 'brand');
+$brandCounts = array_count_values(array_column($matchingProducts, 'brand'));
+$brandCounts['all'] = count($matchingProducts);
+$sortOptions = [
+    'featured' => 'Featured',
+    'sales' => 'Top sales',
+    'rating' => 'Top rated',
+    'new' => 'Latest',
+    'low' => 'Price: Low to high',
+    'high' => 'Price: High to low',
+];
 $saved = favoriteIds($pdo);
 $pageTitle = ($keyword ?: 'Phone store') . ' | URPhone';
+$catalogTitle = $home ? 'Discover phones' : (
+    $keyword !== '' ? "Results for \u{201C}$keyword\u{201D}"
+        : ($selectedBrand === 'all' ? ($deals ? 'Phone deals' : 'All phones') : $selectedBrand)
+);
+$catalogSummary = count($products) . ' models';
+if ($home && $all) {
+    $catalogSummary .= ' ' . "\u{00B7}" . ' From ' . formatPrice(min(array_map('getNowPrice', $all)));
+}
+if ($searchMode === 'catalog') {
+    header('Content-Type: text/html; charset=UTF-8');
+    require 'includes/catalog.php';
+    exit;
+}
 include 'includes/header.php';
 ?>
 <main class="container marketplace">
@@ -99,22 +126,61 @@ include 'includes/header.php';
     <?php endif; ?>
     <section id="catalog">
         <div class="row-head catalog-title">
-            <h1><?= $home ? 'Discover phones' : ($keyword !== '' ? 'Results for &ldquo;' . e($keyword) . '&rdquo;' : e($selectedBrand === 'all' ? ($deals ? 'Phone deals' : 'All phones') : $selectedBrand)) ?></h1>
-            <span><?= count($products) ?> models<?php if ($home && $all): ?> &middot; From <?= formatPrice(min(array_map('getNowPrice',$all))) ?><?php endif; ?></span>
+            <h1><?= e($catalogTitle) ?></h1>
+            <span data-catalog-summary><?= e($catalogSummary) ?></span>
         </div>
-        <form class="shop-tools catalog-filters" method="get">
+        <form class="shop-tools catalog-filters" method="get" data-live-catalog>
             <input type="hidden" name="search" value="<?= e($keyword) ?>">
             <select name="brand" aria-label="Brand">
-                <option value="all">All brands</option>
-                <?php foreach ($brands as $brand => $model): ?>
-                    <option <?= $selectedBrand === (string) $brand ? 'selected' : '' ?>><?= e($brand) ?></option>
+                <?php foreach ($brandOptions as $brand => $label): ?>
+                    <option value="<?= e($brand) ?>" <?= $selectedBrand === (string) $brand ? 'selected' : '' ?>><?= e($label) ?></option>
                 <?php endforeach; ?>
             </select>
+            <div class="catalog-picker" data-catalog-picker="brand" hidden>
+                <button type="button" class="catalog-picker-trigger" popovertarget="brand-menu">
+                    <?= icon('SlidersHorizontal', 17) ?>
+                    <span><?= e($brandOptions[$selectedBrand] ?? $brandOptions['all']) ?></span>
+                    <?= icon('ChevronDown', 16) ?>
+                </button>
+                <div id="brand-menu" class="catalog-picker-menu" popover="auto" role="group" aria-label="Filter by brand">
+                    <div class="brand-picker-search">
+                        <?= icon('Search', 16) ?>
+                        <input type="search" placeholder="Search brands" aria-label="Search brands" autocomplete="off" autofocus>
+                    </div>
+                    <div class="catalog-picker-options">
+                        <?php foreach ($brandOptions as $brand => $label): ?>
+                            <button type="button" class="catalog-picker-option" value="<?= e($brand) ?>" aria-pressed="false">
+                                <span class="catalog-picker-label"><?= e($label) ?></span>
+                                <span class="brand-picker-count"><?= $brandCounts[$brand] ?? 0 ?></span>
+                                <?= icon('Check', 16) ?>
+                            </button>
+                        <?php endforeach; ?>
+                        <p class="brand-picker-empty" role="status" hidden>No brands found</p>
+                    </div>
+                </div>
+            </div>
             <select name="sort" aria-label="Sort by">
-                <?php foreach (['featured'=>'Featured','sales'=>'Top sales','rating'=>'Top rated','new'=>'Latest','low'=>'Price: Low to high','high'=>'Price: High to low'] as $key => $label): ?>
-                <option value="<?= $key ?>" <?= $key === $sort ? 'selected' : '' ?>><?= $label ?></option>
+                <?php foreach ($sortOptions as $key => $label): ?>
+                    <option value="<?= $key ?>" <?= $key === $sort ? 'selected' : '' ?>><?= $label ?></option>
                 <?php endforeach; ?>
             </select>
+            <div class="catalog-picker" data-catalog-picker="sort" hidden>
+                <button type="button" class="catalog-picker-trigger" popovertarget="sort-menu">
+                    <?= icon('SlidersHorizontal', 17) ?>
+                    <span><?= e($sortOptions[$sort] ?? $sortOptions['featured']) ?></span>
+                    <?= icon('ChevronDown', 16) ?>
+                </button>
+                <div id="sort-menu" class="catalog-picker-menu" popover="auto" role="group" aria-label="Sort by">
+                    <div class="catalog-picker-options">
+                        <?php foreach ($sortOptions as $key => $label): ?>
+                            <button type="button" class="catalog-picker-option" value="<?= $key ?>" aria-pressed="false">
+                                <span class="catalog-picker-label"><?= $label ?></span>
+                                <?= icon('Check', 16) ?>
+                            </button>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
             <label class="price-field">
                 <span aria-hidden="true">RM</span>
                 <input type="number" aria-label="Minimum price (RM)" name="min_price" value="<?= e($min) ?>" step="0.01" min="0" placeholder="Min">
@@ -128,19 +194,8 @@ include 'includes/header.php';
             <button class="primary-btn"><?= icon('SlidersHorizontal',16) ?> Apply</button>
             <a href="index.php#catalog">Reset</a>
         </form>
-        <div class="phone-grid">
-            <?php foreach ($products as $phone) { productTile($phone, in_array($phone['id'], $saved, true)); } ?>
-        </div>
-        <?php if (!$products): ?>
-            <div class="empty-card">
-                <?php if ($min !== null && $max !== null && $min > $max): ?>
-                    <h2 data-toast="warning" data-summary="Check your price range.">Minimum price exceeds maximum price.</h2>
-                <?php else: ?>
-                    <h2>No matching phones</h2>
-                <?php endif; ?>
-                <a href="index.php#catalog">View all phones</a>
-            </div>
-        <?php endif; ?>
+        <p class="search-status" data-catalog-status role="status"></p>
+        <?php require 'includes/catalog.php'; ?>
     </section>
 </main>
 <?php include 'includes/footer.php'; ?>

@@ -137,8 +137,8 @@ include 'includes/header.php';
                     <label for="email">Email</label>
                     <input type="email" id="email" name="email" value="<?php echo e($user['email']); ?>">
                 </div>
-                <div class="form-field">
-                    <label for="email_password">Current password (only for email changes)</label>
+                <div class="form-field" data-email-password>
+                    <label for="email_password">Confirm email change with your current password</label>
                     <input id="email_password" type="password" name="email_password" autocomplete="current-password">
                 </div>
 
